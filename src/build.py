@@ -1,11 +1,23 @@
 # -*- coding: utf-8 -*-
-"""把 questions.json 注入 app_template.html，生成桌面单文件应用"""
+"""把 data/questions.json 注入 src/app_template.html，生成成品 C语言刷题平台.html。
+
+用法（路径基于脚本自身位置解析，可在仓库根目录或任意目录执行）：
+    python src/build.py
+
+输入：
+    data/questions.json
+    src/app_template.html（其中含 __BANK_JSON__ 占位符）
+
+输出：
+    C语言刷题平台.html（仓库根目录）
+"""
 import json, os
 
-BASE = r"C:\Users\Kevin\Doubao\chats\2026-12-02\new-chat"
-Q = os.path.join(BASE, "questions.json")
-TPL = os.path.join(BASE, "app_template.html")
-OUT = r"C:\Users\Kevin\Desktop\C语言刷题平台.html"
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+Q = os.path.join(ROOT, "data", "questions.json")
+TPL = os.path.join(HERE, "app_template.html")
+OUT = os.path.join(ROOT, "C语言刷题平台.html")
 
 data = json.load(open(Q, encoding="utf-8"))
 js = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")

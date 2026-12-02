@@ -1,9 +1,24 @@
 # -*- coding: utf-8 -*-
-"""解析 C题库 -> questions.json"""
-import docx, openpyxl, json, os, re, sys
+"""解析 data/题库原始文件 中的原始题库，生成 data/questions.json。
 
-BASE = r"C:\Users\Kevin\Desktop\C题库"
-OUT = r"C:\Users\Kevin\Doubao\chats\2026-12-02\new-chat\questions.json"
+用法（路径基于脚本自身位置解析，可在仓库根目录或任意目录执行）：
+    python src/parse_bank.py
+
+输入（data/题库原始文件/）：
+    C语言程序设计-单项选择2022-11-17 082748.xlsx   选择题
+    程序填空-带答案.docx                           填空题
+    程序改错-带答案.docx                           改错题
+    程序设计-带答案.docx                           设计题
+
+输出：
+    data/questions.json
+"""
+import docx, openpyxl, json, os, re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+BASE = os.path.join(ROOT, "data", "题库原始文件")
+OUT = os.path.join(ROOT, "data", "questions.json")
 
 # ---------- 1. 选择题 ----------
 wb = openpyxl.load_workbook(os.path.join(BASE, "C语言程序设计-单项选择2022-11-17 082748.xlsx"), data_only=True)
@@ -56,7 +71,6 @@ def parse_fill():
     qs = split_questions(paras)
     out = []
     for qid, lines in qs:
-        # 找答案分割
         ans_idx = None
         for i, l in enumerate(lines):
             if l.strip() == "答案：":
@@ -64,7 +78,6 @@ def parse_fill():
                 break
         body = lines[:ans_idx] if ans_idx is not None else lines
         ans_lines = lines[ans_idx+1:] if ans_idx is not None else []
-        # 答案：位置 N: + 值
         answers = {}
         cur_pos = None
         for l in ans_lines:
@@ -78,9 +91,7 @@ def parse_fill():
                     answers[cur_pos] += "\n" + l.strip()
                 else:
                     answers[cur_pos] = l.strip()
-        # 代码 = body 里从第一个 /* 开始到末尾
         body_text = "\n".join(body).strip()
-        # 空白编号
         blanks = [m.group(0) for m in BLANK_POS.finditer(body_text)]
         out.append({
             "id": qid,
