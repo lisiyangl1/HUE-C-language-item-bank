@@ -679,7 +679,7 @@ function renderQuestionCard(item,i,isExam){
   const q=item.q;const key=item.key;
   let answerUI='';
   if(item.type==='choice'){
-    answerUI='<div class="opt-group">'+q.options.map((o,oi)=>{
+    answerUI='<div class="card" style="background:#f8fafc;box-shadow:none;margin-bottom:8px"><b>'+esc(q.stem).replace(/\n/g,'<br>')+'</b></div><div class="opt-group">'+q.options.map((o,oi)=>{
       const letter=String.fromCharCode(65+oi);
       return `<label class="opt" data-letter="${letter}"><input type="radio" name="ans_${key}" value="${letter}"><span class="k">${letter}.</span><span>${esc(o)}</span></label>`;
     }).join('')+'</div>';
@@ -796,6 +796,7 @@ function showResult(result,title){
 function renderResultItem(p,i){
   const status=p.earned>=p.points-0.001?'<span class="correct-line">✔ 正确</span>':(p.earned>0?'<span class="wrong-line">◐ 部分得分</span>':'<span class="wrong-line">✘ 错误</span>');
   let stdText='',userText='';
+  const stemText=(p.type==='choice'&&p.q.stem)?`<div class="ansbox" style="background:#f8fafc">${esc(p.q.stem).replace(/\n/g,'<br>')}</div>`:'';
   if(p.type==='choice'){
     stdText='正确答案：'+p.q.answer;
     userText='你的答案：'+(p.ans||'未作答');
@@ -818,6 +819,7 @@ function renderResultItem(p,i){
         <button class="btn ghost sm" data-addwrong="${escAttr(p.key)}">${isWrongKey(p.key)?'移出错题本':'加入错题本'}</button>
       </div>
     </div>
+    ${stemText}
     <div class="ansbox">${stdText}</div>
     ${userText?`<div class="ansbox">${userText}</div>`:''}
     ${p.notes&&p.notes.length?`<div class="deduct">扣分点：${p.notes.map(esc).join('；')}</div>`:''}
@@ -917,7 +919,7 @@ function renderPracticeBody(){
           <button class="btn ghost sm" id="pAddWrong">${isWrongKey(key)?'已在错题本':'加入错题本'}</button>
         </div>
       </div>
-      ${item.type==='choice'?'<div class="card" style="background:#f8fafc;box-shadow:none;margin-bottom:8px"><b>'+esc(q.stem)+'</b></div>':''}
+      ${item.type==='choice'?'<div class="card" style="background:#f8fafc;box-shadow:none;margin-bottom:8px"><b>'+esc(q.stem).replace(/\n/g,'<br>')+'</b></div>':''}
       ${answerUI}
       <div id="pFeedback"></div>
     </div>`;
