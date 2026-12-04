@@ -36,7 +36,8 @@ a{color:var(--primary);text-decoration:none}
 .grid{display:grid;gap:16px}
 .g2{grid-template-columns:repeat(2,1fr)}
 .g3{grid-template-columns:repeat(3,1fr)}
-@media(max-width:820px){.g2,.g3{grid-template-columns:1fr}}
+.g4{grid-template-columns:repeat(4,1fr)}
+@media(max-width:820px){.g2,.g3,.g4{grid-template-columns:1fr}}
 .hero{padding:34px 26px;background:linear-gradient(135deg,#2f6bff 0%,#5b8cff 60%,#7da6ff 100%);color:#fff;border:none}
 .hero h1{font-size:24px;margin-bottom:8px}
 .hero p{opacity:.92;max-width:640px}
@@ -182,7 +183,7 @@ tr:hover td{background:#fafbfe}
         <p>按题库原始顺序出题，支持题型/难度筛选、题号自由跳转、无限次作答与即时批改。</p>
       </div>
     </div>
-    <div class="grid g3" id="homeStats"></div>
+    <div class="grid g4" id="homeStats"></div>
   </section>
 
   <!-- 模拟考试 -->
@@ -190,7 +191,14 @@ tr:hover td{background:#fafbfe}
     <div id="examConfig">
       <div class="card">
         <h2>考试设置</h2>
-        <div class="hint">本场试卷固定 <b>17 题 / 100 分</b>，题型顺序固定为：单选 10×3分 → 程序改错 1×10分 → 程序填空 1×10分 → 程序设计 5×10分。各题型内题目随机抽取。</div>
+        <div class="row">
+          <label class="f" style="margin:0">组卷来源</label>
+          <select id="examSource" class="input" style="width:auto">
+            <option value="bank">全部题库（随机）</option>
+            <option value="wrong">错题本</option>
+          </select>
+        </div>
+        <div class="hint" id="examHint" style="margin-top:8px"></div>
         <div class="row" style="margin-top:8px">
           <label class="f" style="margin:0">考试时长（分钟）</label>
           <input type="number" id="examMinutes" class="input" style="width:130px" min="1" max="600" value="120">
@@ -391,10 +399,12 @@ $('#goPractice').addEventListener('click',()=>showView('practice'));
 function renderHome(){
   const c=bankCounts();const hist=store.get('history',{exam:[],practice:[]});
   const wrong=store.get('wrong',{});
+  const mastered=store.get('mastered',{});
   const lastExam=hist.exam.length?hist.exam[hist.exam.length-1]:null;
   $('#homeStats').innerHTML=`
     <div class="stat-box"><div class="num">${c.choice+c.fill+c.error+c.design}</div><div class="lbl">题库总题量</div></div>
     <div class="stat-box"><div class="num">${Object.keys(wrong).length}</div><div class="lbl">错题数量</div></div>
+    <div class="stat-box"><div class="num">${Object.keys(mastered).length}</div><div class="lbl">已掌握</div></div>
     <div class="stat-box"><div class="num">${lastExam?lastExam.score+'分':'—'}</div><div class="lbl">最近模考成绩</div></div>`;
 }
 
@@ -510,6 +520,30 @@ function gradeQuestion(type,q,ans){
   return {earned:0,notes:[]};
 }
 
+/* ================= 掌握度 & 错题本 ================= */
+function recordProgress(key,type,isRight){
+  const prog=store.get('progress',{});
+  const p=prog[key]||{attempts:0,correct:0};
+  const wasFirst=p.attempts===0;
+  p.attempts++;
+  if(isRight)p.correct++;
+  prog[key]=p;
+  store.set('progress',prog);
+  if(wasFirst&&isRight){
+    const mastered=store.get('mastered',{});
+    if(!mastered[key]){mastered[key]={t:Date.now(),type};store.set('mastered',mastered);}
+  }
+  return wasFirst;
+}
+function isWrongKey(key){return !!store.get('wrong',{})[key];}
+function isMasteredKey(key){return !!store.get('mastered',{})[key];}
+function toggleWrong(key,type){
+  const wrong=store.get('wrong',{});
+  if(wrong[key]){delete wrong[key];toast('已移出错题本');}
+  else{wrong[key]={t:Date.now(),type,manual:true};toast('已加入错题本');}
+  store.set('wrong',wrong);
+}
+
 /* ================= 考试 ================= */
 let exam=null;
 let examTimer=null;
@@ -517,6 +551,8 @@ let examTimer=null;
 function examConfig(){
   const saved=store.get('exam_state',null);
   $('#examMinutes').value=settings.examMinutes;
+  $('#examSource').value=settings.examSource||'bank';
+  updateExamHint();
   const hint=$('#examResumeHint');
   if(saved&&!saved.submitted){
     hint.innerHTML='<b>检测到未完成的考试</b>，可继续作答或重新开始。';
@@ -525,14 +561,32 @@ function examConfig(){
     hint.appendChild(b);
   }else{hint.innerHTML='';}
 }
+function updateExamHint(){
+  const wrong=store.get('wrong',{});
+  const n=Object.keys(wrong).length;
+  $('#examHint').innerHTML=($('#examSource').value==='wrong')
+    ? `从错题本随机抽取全部错题组卷（当前共 <b>${n}</b> 道），按题型计分：选择 3 分/题、代码题 10 分/题，总分 = 错题分值之和。`
+    : '固定 <b>17 题 / 100 分</b>，题型顺序固定为：单选 10×3分 → 程序改错 1×10分 → 程序填空 1×10分 → 程序设计 5×10分，各题型内随机抽取。';
+}
 function renderExamEntry(){
   if(exam&&!exam.submitted){renderExamStage();return;}
   examConfig();
 }
 
 $('#startExamBtn').addEventListener('click',startExam);
+$('#examSource').onchange=()=>{settings.examSource=$('#examSource').value;store.set('settings',settings);updateExamHint();};
 
-function buildPaper(){
+function buildPaper(source){
+  if(source==='wrong'){
+    const wrong=store.get('wrong',{});
+    const qs=Object.keys(wrong).map(k=>{
+      const q=findQ(k);if(!q)return null;
+      const [t]=k.split(/:(.+)/);
+      return {type:t,key:k,q,points:typePoints[t]};
+    }).filter(Boolean);
+    if(!qs.length)toast('错题本为空，无法组卷');
+    return shuffle(qs);
+  }
   const ch=shuffle(bank.choice).slice(0,10);
   const er=shuffle(bank.error).slice(0,1);
   const fl=shuffle(bank.fill).slice(0,1);
@@ -549,8 +603,10 @@ function buildPaper(){
 }
 function startExam(){
   settings.examMinutes=parseInt($('#examMinutes').value)||120;store.set('settings',settings);
-  const qs=buildPaper();
-  if(qs.length<17){toast('题库数量不足，无法组卷');return;}
+  const source=$('#examSource').value;
+  const qs=buildPaper(source);
+  if(source==='wrong'){if(qs.length<1){toast('错题本为空，无法组卷');return;}}
+  else if(qs.length<17){toast('题库数量不足，无法组卷');return;}
   exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null};
   store.del('exam_state');
   renderExamStage();
@@ -561,7 +617,7 @@ function startExam(){
 function resumeExam(saved){
   const qs=[];
   (saved.qkeys||[]).forEach(k=>{const q=findQ(k);if(q){const [t]=k.split(/:(.+)/);qs.push({type:t,key:k,q,points:typePoints[t]});}});
-  if(qs.length<17){toast('题库已变动，无法恢复原试卷，请重新开始');return;}
+  if(qs.length!==(saved.qkeys||[]).length){toast('题库已变动，无法恢复原试卷，请重新开始');return;}
   exam={durationMin:saved.durationMin,startAt:saved.startAt,questions:qs,answers:saved.answers||{},submitted:false,result:null};
   renderExamStage();startTimer();toast('已恢复上次考试');
 }
@@ -688,24 +744,28 @@ function submitExam(auto){
 }
 
 function gradePaper(){
-  const per=[];let total=0;
+  const per=[];let total=0,fullMark=0;
   exam.questions.forEach(item=>{
+    fullMark+=item.points;
     const g=gradeQuestion(item.type,item.q,exam.answers[item.key]);
     total+=g.earned;
+    const isRight=g.earned>=item.points-0.001;
+    recordProgress(item.key,item.type,isRight);
     per.push({key:item.key,type:item.type,points:item.points,earned:g.earned,notes:g.notes,ans:exam.answers[item.key],q:item.q});
   });
-  return {total:round1(total),per};
+  return {total:round1(total),fullMark:round1(fullMark),per};
 }
 
 /* ================= 结果展示 ================= */
 function showResult(result,title){
+  const fullMark=result.fullMark||100;
   const allCorrect=result.per.every(p=>p.earned>=p.points-0.001);
-  const pass=result.total>=60;
+  const pass=result.total>=fullMark*0.6;
   const html=`
     <h2 style="text-align:center">${title}</h2>
     <div class="score-hero">
       <div class="big ${pass?'pass':'fail'}">${result.total}</div>
-      <div class="grade">满分 100 分 · ${pass?'及格':'未及格'} · 答对 ${result.per.filter(p=>p.earned>0).length}/${result.per.length} 题</div>
+      <div class="grade">满分 ${fullMark} 分 · ${pass?'及格':'未及格'} · 答对 ${result.per.filter(p=>p.earned>0).length}/${result.per.length} 题</div>
     </div>
     <div style="text-align:center;margin-bottom:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
       <button class="btn primary" id="resExam">再考一次</button>
@@ -717,6 +777,10 @@ function showResult(result,title){
   openModal(html);
   $('#resExam').onclick=()=>{closeModal();showView('exam');startExam();};
   $('#closeResult').onclick=()=>{closeModal();showView('home');renderHome();};
+  $$('#resultList [data-addwrong]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.addwrong;const [t]=k.split(/:(.+)/);
+    toggleWrong(k,t);b.textContent=isWrongKey(k)?'移出错题本':'加入错题本';
+  });
   // 人工兜底：允许修改代码题得分
   $$('#resultList .override').forEach(inp=>inp.oninput=()=>{
     const i=+inp.dataset.idx;const p=result.per[i];
@@ -725,7 +789,7 @@ function showResult(result,title){
     p.overridden=true;
     result.total=round1(result.per.reduce((s,x)=>s+x.earned,0));
     $('.score-hero .big').textContent=result.total;
-    $('.score-hero .grade').innerHTML='满分 100 分 · '+(result.total>=60?'及格':'未及格')+' · 答对 '+result.per.filter(x=>x.earned>0).length+'/'+result.per.length+' 题';
+    $('.score-hero .grade').innerHTML='满分 '+fullMark+' 分 · '+(result.total>=fullMark*0.6?'及格':'未及格')+' · 答对 '+result.per.filter(x=>x.earned>0).length+'/'+result.per.length+' 题';
     inp.classList.add('overridden');
   });
 }
@@ -749,7 +813,10 @@ function renderResultItem(p,i){
   return `<div class="qresult">
     <div class="head">
       <div><span class="pill">${i+1}</span> <span class="tag ${typeTag[p.type]}">${typeName[p.type]}</span> ${status}</div>
-      <div><b>${p.earned}</b> / ${p.points} 分</div>
+      <div class="row" style="margin:0;align-items:center">
+        <b>${p.earned}</b> / ${p.points} 分
+        <button class="btn ghost sm" data-addwrong="${escAttr(p.key)}">${isWrongKey(p.key)?'移出错题本':'加入错题本'}</button>
+      </div>
     </div>
     <div class="ansbox">${stdText}</div>
     ${userText?`<div class="ansbox">${userText}</div>`:''}
@@ -763,14 +830,16 @@ let practice={type:'all',diff:'all',wrongOnly:false,showAns:false,index:0,list:[
 
 function practiceList(){
   const wrong=store.get('wrong',{});
+  const mastered=store.get('mastered',{});
   let list=[];
-  const order={choice:'choice',fill:'fill',error:'error',design:'design'};
   ['choice','fill','error','design'].forEach(t=>{
     if(practice.type!=='all'&&practice.type!==t)return;
     bank[t].forEach(q=>{
+      const key=qkey(t,q.id);
       if(practice.diff!=='all'&&t==='choice'&&q.difficulty!==practice.diff)return;
-      if(practice.wrongOnly&&!wrong[qkey(t,q.id)])return;
-      list.push({type:t,key:qkey(t,q.id),q});
+      if(practice.wrongOnly){if(!wrong[key])return;}
+      else{if(mastered[key])return;}
+      list.push({type:t,key,q});
     });
   });
   return list;
@@ -845,6 +914,7 @@ function renderPracticeBody(){
           <button class="btn ghost sm" id="pPrev2">上一题</button>
           <button class="btn ghost sm" id="pNext2">下一题</button>
           <button class="btn primary sm" id="pSubmit">提交批改</button>
+          <button class="btn ghost sm" id="pAddWrong">${isWrongKey(key)?'已在错题本':'加入错题本'}</button>
         </div>
       </div>
       ${item.type==='choice'?'<div class="card" style="background:#f8fafc;box-shadow:none;margin-bottom:8px"><b>'+esc(q.stem)+'</b></div>':''}
@@ -855,6 +925,7 @@ function renderPracticeBody(){
   $('#pcopy')&&($('#pcopy').onclick=()=>copyText(q.body));
   $('#pPrev2').onclick=()=>{if(practice.index>0){practice.index--;renderPractice();}};
   $('#pNext2').onclick=()=>{if(practice.index<practice.list.length-1){practice.index++;renderPractice();}};
+  $('#pAddWrong').onclick=()=>{toggleWrong(key,item.type);$('#pAddWrong').textContent=isWrongKey(key)?'已在错题本':'加入错题本';};
   $$('#practiceStage .opt input').forEach(r=>r.onchange=()=>{$$('#practiceStage .opt').forEach(o=>o.classList.remove('sel'));r.checked&&r.closest('.opt').classList.add('sel');});
   if(practice.showAns)showStdAnswer(item);
   restorePracticeAnswer(item,key);
@@ -870,10 +941,23 @@ function submitPractice(item,key){
   const ans=currentPracticeAns(item);
   const g=gradeQuestion(item.type,item.q,ans);
   const isRight=(item.type==='choice')?gradeChoice(item.q,ans):(g.earned>=typePoints[item.type]-0.001);
-  // 记录
-  const prog=store.get('progress',{});const p=prog[key]||{attempts:0,correct:0};p.attempts++;if(isRight)p.correct++;prog[key]=p;store.set('progress',prog);
+  const wasFirst=recordProgress(key,item.type,isRight);
   const wrong=store.get('wrong',{});
-  if(isRight)delete wrong[key];else wrong[key]={t:Date.now(),type:item.type};store.set('wrong',wrong);
+  if(isRight)delete wrong[key];else wrong[key]={t:Date.now(),type:item.type};
+  store.set('wrong',wrong);
+  savePracticeHistory(item.type,isRight);
+
+  // 本题是否“毕业”：错题模式答对即毕业；普通模式“一遍做对”才毕业
+  const graduated=practice.wrongOnly?isRight:(wasFirst&&isRight);
+  if(graduated){
+    practice.list=practiceList();
+    const idx=practice.list.findIndex(x=>x.key===key);
+    if(idx>=0)practice.index=idx;
+    else practice.index=Math.min(practice.index,Math.max(0,practice.list.length-1));
+    toast(practice.wrongOnly?'回答正确 ✓ 已移出错题本':'回答正确 ✓ 本题已掌握，后续不再出现');
+    renderPractice();
+    return;
+  }
   // 反馈
   const fb=$('#pFeedback');
   fb.innerHTML=`
@@ -883,7 +967,6 @@ function submitPractice(item,key){
       ${g.notes&&g.notes.length?`<div class="deduct">扣分点：${g.notes.map(esc).join('；')}</div>`:''}
     </div>
     ${stdAnswerHtml(item)}`;
-  savePracticeHistory(item.type,isRight);
   if(isRight)toast('回答正确 ✓');else toast('已记入错题本');
 }
 
@@ -951,7 +1034,7 @@ function renderWrong(){
       <span class="tag ${typeTag[x.t]}">${typeName[x.t]}</span>
       <div style="flex:1">
         <div>${x.t==='choice'?esc(x.q.stem):'（代码题）'+esc((x.q.body||'').split('\n').filter(l=>l.trim()&&!l.trim().startsWith('/*')&&!l.trim().startsWith('*')&&!l.trim().startsWith('#')).slice(0,2).join(' ')||'')}</div>
-        <div class="muted">错误于 ${new Date(x.wt.t).toLocaleString()}</div>
+        <div class="muted">${x.wt.manual?'手动添加于':'错误于'} ${new Date(x.wt.t).toLocaleString()}</div>
       </div>
       <button class="btn primary sm" data-redo="${escAttr(x.k)}">重做</button>
       <button class="btn ghost sm" data-del="${escAttr(x.k)}">移除</button>
@@ -1002,6 +1085,8 @@ function renderStats(){
 function renderManage(){
   const type=$('#mType').value;const kw=($('#mSearch').value||'').trim().toLowerCase();
   const stage=$('#manageStage');
+  const wrong=store.get('wrong',{});
+  const mastered=store.get('mastered',{});
   let items=[];
   ['choice','fill','error','design'].forEach(t=>{
     if(type!=='all'&&type!==t)return;
@@ -1015,12 +1100,18 @@ function renderManage(){
         <span class="pill">${x.q.id}</span>
         <span class="tag ${typeTag[x.t]}">${typeName[x.t]}</span>
         ${x.t==='choice'&&x.q.difficulty?`<span class="pill">${esc(x.q.difficulty)}</span>`:''}
+        ${mastered[x.key]?`<span class="tag p">已掌握</span>`:''}
         <div style="flex:1"><div>${esc(brief)}</div></div>
+        <button class="btn ghost sm" data-wrong="${escAttr(x.key)}">${wrong[x.key]?'移出错题本':'加入错题本'}</button>
         <button class="btn ghost sm" data-edit="${escAttr(x.key)}">编辑</button>
         <button class="btn danger sm" data-del="${escAttr(x.key)}">删除</button>
       </div>`;
     }).join('');
   $$('#manageStage [data-edit]').forEach(b=>b.onclick=()=>openEdit(findQ(b.dataset.edit)));
+  $$('#manageStage [data-wrong]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.wrong;const [t]=k.split(/:(.+)/);
+    toggleWrong(k,t);renderManage();
+  });
   $$('#manageStage [data-del]').forEach(b=>b.onclick=()=>{
     if(confirm('确定删除该题吗？')){deleteQuestion(b.dataset.del);renderManage();}
   });
