@@ -15,6 +15,21 @@
 """
 import docx, openpyxl, json, os, re
 
+
+def clean_text(s):
+    """清洗 Excel 读出的文本：还原 OOXML 软回车转义，并归一化换行。"""
+    if s is None:
+        return ""
+    s = str(s)
+    # Word/Excel 中软回车常被转义为 _x000D_(CR) / _x000A_(LF)
+    s = s.replace("_x000D_", "\n").replace("_x000A_", "\n")
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    # 每行去行尾空白，并去掉空行（源数据空行多为“换行+空格+换行”的格式残留）
+    lines = [ln.rstrip() for ln in s.split("\n")]
+    lines = [ln for ln in lines if ln.strip()]
+    return "\n".join(lines)
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BASE = os.path.join(ROOT, "data", "题库原始文件")
@@ -34,8 +49,8 @@ for row in ws.iter_rows(min_row=2, values_only=True):
         continue
     choice.append({
         "id": str(qid or "").strip(),
-        "stem": str(stem).strip(),
-        "options": [str(x).strip() if x is not None else "" for x in (a, b, c, d)],
+        "stem": clean_text(stem),
+        "options": [clean_text(x) for x in (a, b, c, d)],
         "answer": str(ans or "").strip().upper(),
         "difficulty": str(diff or "").strip(),
         "chapter": str(chapter or "").strip(),
