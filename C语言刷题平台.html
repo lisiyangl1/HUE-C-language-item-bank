@@ -63,6 +63,7 @@ h3{font-size:16px}
 .tag.d{background:#fce7f3;color:#be185d}
 .tag.p{background:#e0f2fe;color:#0369a1}
 .pill{display:inline-block;padding:2px 9px;border-radius:8px;background:#f1f3f9;color:#4b5563;font-size:12px;font-weight:600}
+.pill.cp{background:#f5f3ff;color:#7c3aed}
 
 /* 按钮 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 16px;border-radius:10px;font-weight:600;transition:.12s;border:1px solid transparent}
@@ -434,6 +435,23 @@ function renderFillCode(q, answers){
   return html;
 }
 
+/* 章节考点标签（仅选择题） */
+function chapterPill(q){
+  return (q&&q.chapter)?`<span class="pill cp">${esc(q.chapter)}</span>`:'';
+}
+
+/* 完整题目展示（错题本/明细用）：选择题含选项，代码题含完整代码 */
+function fullQuestionHtml(q,t){
+  if(t==='choice'){
+    let h=`<div style="font-weight:600">${esc(q.stem||'').replace(/\n/g,'<br>')}</div>`;
+    if(q.options&&q.options.length){
+      h+=`<div class="muted" style="margin-top:5px">${q.options.map((o,oi)=>`${String.fromCharCode(65+oi)}. ${esc(o)}`).join('<br>')}</div>`;
+    }
+    return h;
+  }
+  return `<pre class="code" style="margin:6px 0 0;white-space:pre-wrap">${esc(q.body||'')}</pre>`;
+}
+
 /* ================= 代码基础校验 ================= */
 function checkSyntax(code){
   const errors=[],warnings=[];
@@ -694,7 +712,7 @@ function renderQuestionCard(item,i,isExam){
   }else if(item.type==='design'){
     answerUI=renderCode(q.body)+`<label class="f">请把编写完成的完整代码粘贴到下方（在 BEGIN/END 之间编写）</label><textarea class="code" data-code="${escAttr(key)}" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>`;
   }
-  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span><span class="pill">${item.points}分</span>`;
+  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(item.type==='choice'?chapterPill(q):'')+`<span class="pill">${item.points}分</span>`;
   return `<div class="card" id="eq_${i}"><div class="head"><span class="qnum-badge">${i+1}</span>${tag}</div>${answerUI}</div>`;
 }
 function bindQuestionEvents(isExam){
@@ -815,7 +833,15 @@ function showResult(result,title,onScoreChange){
 function renderResultItem(p,i){
   const status=p.earned>=p.points-0.001?'<span class="correct-line">✔ 正确</span>':(p.earned>0?'<span class="wrong-line">◐ 部分得分</span>':'<span class="wrong-line">✘ 错误</span>');
   let stdText='',userText='';
-  const stemText=(p.type==='choice'&&p.q.stem)?`<div class="ansbox" style="background:#f8fafc">${esc(p.q.stem).replace(/\n/g,'<br>')}</div>`:'';
+  let stemText='';
+  if(p.type==='choice'){
+    stemText=`<div class="ansbox" style="background:#f8fafc">${esc(p.q.stem).replace(/\n/g,'<br>')}</div>`
+      +`<div class="ansbox" style="background:#f8fafc">${p.q.options.map((o,oi)=>`<div><b>${String.fromCharCode(65+oi)}.</b> ${esc(o)}</div>`).join('')}</div>`;
+  }else if(p.type==='fill'){
+    stemText=`<div class="ansbox" style="background:#f8fafc">${esc(p.q.body).replace(/\n/g,'<br>')}</div>`;
+  }else if(p.type==='error'||p.type==='design'){
+    stemText=renderCode(p.q.body);
+  }
   if(p.type==='choice'){
     stdText='正确答案：'+p.q.answer;
     userText='你的答案：'+(p.ans||'未作答');
@@ -832,7 +858,7 @@ function renderResultItem(p,i){
   const override=p.type!=='choice'?`<div class="row" style="margin-top:8px"><span class="muted">人工修正得分</span><input type="number" class="input" style="width:80px" data-idx="${i}" min="0" max="${p.points}" step="0.1" value="${p.earned}"></div>`:'';
   return `<div class="qresult">
     <div class="head">
-      <div><span class="pill">${i+1}</span> <span class="tag ${typeTag[p.type]}">${typeName[p.type]}</span> ${status}</div>
+      <div><span class="pill">${i+1}</span> <span class="tag ${typeTag[p.type]}">${typeName[p.type]}</span> ${p.type==='choice'?chapterPill(p.q):''} ${status}</div>
       <div class="row" style="margin:0;align-items:center">
         <b>${p.earned}</b> / ${p.points} 分
         <button class="btn ghost sm" data-addwrong="${escAttr(p.key)}">${isWrongKey(p.key)?'移出错题本':'加入错题本'}</button>
@@ -926,7 +952,7 @@ function renderPracticeBody(){
   }else if(item.type==='design'){
     answerUI=renderCode(q.body)+`<label class="f">粘贴编写完成的完整代码</label><textarea class="code" id="pcode" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
   }
-  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(item.type==='choice'&&q.difficulty?`<span class="pill">${esc(q.difficulty)}</span>`:'');
+  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(item.type==='choice'?`${q.difficulty?`<span class="pill">${esc(q.difficulty)}</span>`:''}${chapterPill(q)}`:'');
   $('#practiceStage').innerHTML=`
     <div class="card">
       <div class="spread" style="margin-bottom:8px">
@@ -1054,7 +1080,8 @@ function renderWrong(){
       <span class="pill">${i+1}</span>
       <span class="tag ${typeTag[x.t]}">${typeName[x.t]}</span>
       <div style="flex:1">
-        <div>${x.t==='choice'?esc(x.q.stem):'（代码题）'+esc((x.q.body||'').split('\n').filter(l=>l.trim()&&!l.trim().startsWith('/*')&&!l.trim().startsWith('*')&&!l.trim().startsWith('#')).slice(0,2).join(' ')||'')}</div>
+        ${x.t==='choice'?chapterPill(x.q):''}
+        ${fullQuestionHtml(x.q,x.t)}
         <div class="muted">${x.wt.manual?'手动添加于':'错误于'} ${new Date(x.wt.t).toLocaleString()}</div>
       </div>
       <button class="btn primary sm" data-redo="${escAttr(x.k)}">重做</button>
@@ -1123,6 +1150,7 @@ function renderManage(){
         <span class="pill">${x.q.id}</span>
         <span class="tag ${typeTag[x.t]}">${typeName[x.t]}</span>
         ${x.t==='choice'&&x.q.difficulty?`<span class="pill">${esc(x.q.difficulty)}</span>`:''}
+        ${x.t==='choice'?chapterPill(x.q):''}
         ${mastered[x.key]?`<span class="tag p">已掌握</span>`:''}
         <div style="flex:1"><div>${esc(brief)}</div></div>
         <button class="btn ghost sm" data-wrong="${escAttr(x.key)}">${wrong[x.key]?'移出错题本':'加入错题本'}</button>
