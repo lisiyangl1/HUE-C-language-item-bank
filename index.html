@@ -1028,6 +1028,8 @@ function submitPractice(item,key){
   const wrong=store.get('wrong',{});
   if(isRight)delete wrong[key];else wrong[key]={t:Date.now(),type:item.type};
   store.set('wrong',wrong);
+  const addBtn=$('#pAddWrong');
+  if(addBtn)addBtn.textContent=isWrongKey(key)?'已在错题本':'加入错题本';
   savePracticeHistory(item.type,isRight);
 
   // 本题是否“毕业”：仅错题本模式答对时移出错题本；普通模式保留题目与题号
