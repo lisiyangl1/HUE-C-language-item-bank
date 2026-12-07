@@ -21,6 +21,9 @@ a{color:var(--primary);text-decoration:none}
 .topbar{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px;padding:10px 22px;flex-wrap:wrap}
 .brand{font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
 .brand .dot{width:10px;height:10px;border-radius:50%;background:var(--primary);display:inline-block}
+.brand #brandName{outline:none;border-bottom:1px dashed transparent;cursor:text;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand #brandName:hover{border-bottom-color:var(--primary)}
+.brand #brandName:focus{border-bottom-color:var(--primary)}
 .nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
 .nav button{padding:7px 14px;border-radius:9px;color:var(--muted);font-weight:500}
 .nav button:hover{background:#eef2ff;color:var(--primary)}
@@ -99,6 +102,8 @@ label.f{display:block;font-weight:600;margin-bottom:6px;font-size:13px;color:#3a
 .navbar .qn:hover{border-color:var(--primary);color:var(--primary)}
 .navbar .qn.done{background:#eef6ff;border-color:#9ec5ff;color:var(--primary)}
 .navbar .qn.current{background:var(--primary);color:#fff;border-color:var(--primary)}
+.navbar .qn.right{background:var(--green);color:#fff;border-color:var(--green)}
+.navbar .qn.wrong{background:var(--red);color:#fff;border-color:var(--red)}
 
 /* 考试条 */
 .exambar{position:sticky;top:56px;z-index:45;background:rgba(255,255,255,.96);border:1px solid var(--line);border-radius:12px;padding:10px 16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;box-shadow:var(--shadow);margin-bottom:14px}
@@ -148,12 +153,13 @@ tr:hover td{background:#fafbfe}
 .hint{background:#f8fafc;border-left:3px solid var(--primary);padding:10px 14px;border-radius:6px;color:#4b5563;font-size:13.5px;margin:10px 0}
 .list-item{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:#fff}
 .list-item:hover{border-color:#c7d5fe}
+.redo-panel{border:1.5px solid var(--primary);border-radius:10px;padding:14px;margin-top:10px;background:#fbfcff}
 </style>
 </head>
 <body>
 
 <header class="topbar">
-  <div class="brand"><span class="dot"></span>C语言刷题·模拟考试平台</div>
+  <div class="brand"><span class="dot"></span><span id="brandName" contenteditable="true" title="点击修改标题" spellcheck="false">C语言刷题·模拟考试平台</span></div>
   <nav class="nav" id="nav">
     <button data-view="home" class="active">首页</button>
     <button data-view="exam">模拟考试</button>
@@ -379,6 +385,20 @@ function findQ(k){const [t,id]=k.split(/:(.+)/);return (bank[t]||[]).find(q=>Str
 
 /* ================= 设置 ================= */
 let settings=store.get('settings',{examMinutes:120});
+
+/* 自定义左上角标题 */
+(function(){
+  const brand=$('#brandName');
+  const def='C语言刷题·模拟考试平台';
+  brand.textContent=settings.brandName||def;
+  brand.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();brand.blur();}});
+  brand.addEventListener('blur',()=>{
+    const v=brand.textContent.trim().replace(/\s+/g,' ');
+    settings.brandName=v||def;
+    store.set('settings',settings);
+    brand.textContent=settings.brandName;
+  });
+})();
 
 /* ================= 视图路由 ================= */
 function showView(name){
@@ -873,11 +893,18 @@ function renderResultItem(p,i){
 }
 
 /* ================= 刷题模式 ================= */
-let practice={type:'all',diff:'all',wrongOnly:false,showAns:false,index:0,list:[]};
+let practice={type:'all',diff:'all',wrongOnly:false,showAns:false,index:0,list:[],results:{}};
+
+function loadPracticeState(){
+  const s=store.get('practice_state',{});
+  return {results:s.results||{}};
+}
+function savePracticeState(){
+  store.set('practice_state',{results:practice.results});
+}
 
 function practiceList(){
   const wrong=store.get('wrong',{});
-  const mastered=store.get('mastered',{});
   let list=[];
   ['choice','fill','error','design'].forEach(t=>{
     if(practice.type!=='all'&&practice.type!==t)return;
@@ -885,7 +912,6 @@ function practiceList(){
       const key=qkey(t,q.id);
       if(practice.diff!=='all'&&t==='choice'&&q.difficulty!==practice.diff)return;
       if(practice.wrongOnly){if(!wrong[key])return;}
-      else{if(mastered[key])return;}
       list.push({type:t,key,q});
     });
   });
@@ -894,7 +920,13 @@ function practiceList(){
 function renderPracticeEntry(){
   $('#pType').value=practice.type;$('#pDiff').value=practice.diff;$('#pWrong').checked=practice.wrongOnly;$('#pShowAns').checked=practice.showAns;
   practice.list=practiceList();
-  if(practice.index>=practice.list.length)practice.index=0;
+  practice.results=loadPracticeState().results;
+  // 自动跳到第一个未做的题
+  let target=0;
+  for(let i=0;i<practice.list.length;i++){
+    if(!practice.results[practice.list[i].key]){target=i;break;}
+  }
+  practice.index=practice.list.length?Math.min(target,practice.list.length-1):0;
   renderPractice();
 }
 $('#pType').onchange=e=>{practice.type=e.target.value;practice.index=0;renderPracticeEntry();};
@@ -911,14 +943,15 @@ function renderPractice(){
   }
   nav.style.display='flex';
   const n=practice.list.length;
+  const qnBtn=(i)=>{const it=practice.list[i];const r=practice.results[it.key];const cls=r==='right'?'qn right':(r==='wrong'?'qn wrong':(i===practice.index?'qn current':'qn'));return `<button class="${cls}" data-i="${i}">${i+1}</button>`;};
   let windowHTML='';
   if(n<=80){
-    windowHTML=practice.list.map((p,i)=>`<button class="qn ${i===practice.index?'current':''}" data-i="${i}">${i+1}</button>`).join('');
+    windowHTML=practice.list.map((p,i)=>qnBtn(i)).join('');
   }else{
     const lo=Math.max(0,practice.index-30),hi=Math.min(n,practice.index+30);
-    windowHTML=(lo>0?`<button class="qn" data-i="0">1</button><span class="muted">…</span>`:'');
-    for(let i=lo;i<hi;i++)windowHTML+=`<button class="qn ${i===practice.index?'current':''}" data-i="${i}">${i+1}</button>`;
-    windowHTML+=(hi<n?`<span class="muted">…</span><button class="qn" data-i="${n-1}">${n}</button>`:'');
+    windowHTML=(lo>0?qnBtn(0)+'<span class="muted">…</span>':'');
+    for(let i=lo;i<hi;i++)windowHTML+=qnBtn(i);
+    windowHTML+=(hi<n?'<span class="muted">…</span>'+qnBtn(n-1):'');
   }
   nav.innerHTML=`
     <button class="qn" id="pnPrev">‹</button>
@@ -976,6 +1009,7 @@ function renderPracticeBody(){
   $$('#practiceStage .opt input').forEach(r=>r.onchange=()=>{$$('#practiceStage .opt').forEach(o=>o.classList.remove('sel'));r.checked&&r.closest('.opt').classList.add('sel');});
   if(practice.showAns)showStdAnswer(item);
   restorePracticeAnswer(item,key);
+  if(practice.results[key])showHistoricalResult(item,key);
 }
 
 function currentPracticeAns(item){
@@ -988,20 +1022,22 @@ function submitPractice(item,key){
   const ans=currentPracticeAns(item);
   const g=gradeQuestion(item.type,item.q,ans);
   const isRight=(item.type==='choice')?gradeChoice(item.q,ans):(g.earned>=typePoints[item.type]-0.001);
-  const wasFirst=recordProgress(key,item.type,isRight);
+  practice.results[key]=isRight?'right':'wrong';
+  savePracticeState();
+  recordProgress(key,item.type,isRight);
   const wrong=store.get('wrong',{});
   if(isRight)delete wrong[key];else wrong[key]={t:Date.now(),type:item.type};
   store.set('wrong',wrong);
   savePracticeHistory(item.type,isRight);
 
-  // 本题是否“毕业”：错题模式答对即毕业；普通模式“一遍做对”才毕业
-  const graduated=practice.wrongOnly?isRight:(wasFirst&&isRight);
+  // 本题是否“毕业”：仅错题本模式答对时移出错题本；普通模式保留题目与题号
+  const graduated=practice.wrongOnly&&isRight;
   if(graduated){
     practice.list=practiceList();
     const idx=practice.list.findIndex(x=>x.key===key);
     if(idx>=0)practice.index=idx;
     else practice.index=Math.min(practice.index,Math.max(0,practice.list.length-1));
-    toast(practice.wrongOnly?'回答正确 ✓ 已移出错题本':'回答正确 ✓ 本题已掌握，后续不再出现');
+    toast('回答正确 ✓ 已移出错题本');
     renderPractice();
     return;
   }
@@ -1023,6 +1059,14 @@ function stdAnswerHtml(item){
   if(item.type==='fill')return `<div class="ansbox"><b>标准答案</b><br>${Object.keys(q.answers).map(k=>'第 '+k+' 空：<b>'+esc(q.answers[k])+'</b>').join('<br>')}</div>`;
   if(item.type==='error')return `<div class="ansbox"><b>标准答案</b><pre>${esc(Object.keys(q.answers).map(k=>'位置 '+k+'：'+q.answers[k]).join('\n'))}</pre></div>`;
   return `<div class="ansbox"><b>参考答案</b><pre>${esc(q.reference)}</pre></div>`;
+}
+function showHistoricalResult(item,key){
+  const isRight=(practice.results[key]==='right');
+  $('#pFeedback').innerHTML=`
+    <div class="hint" style="border-left-color:${isRight?'var(--green)':'var(--red)'}">
+      <div class="${isRight?'correct-line':'wrong-line'}" style="font-size:15px">${isRight?'✔ 回答正确':'✘ 回答错误'}</div>
+    </div>
+    ${stdAnswerHtml(item)}`;
 }
 function showStdAnswer(item){
   const html=stdAnswerHtml(item);
@@ -1068,34 +1112,111 @@ $('#draftClear').onclick=()=>{$('#draftArea').value='';store.set('draft','');};
 $('#draftPreview').onclick=()=>{const p=$('#draftPreviewBox');p.style.display=p.style.display==='none'?'block':'none';p.textContent=$('#draftArea').value;};
 
 /* ================= 错题本 ================= */
+let redoKey=null;
+
+function redoPanelHtml(x){
+  const q=x.q;
+  if(x.t==='choice'){
+    return `<div class="redo-panel" data-key="${escAttr(x.k)}">
+      <div class="opt-group">${q.options.map((o,oi)=>{
+        const letter=String.fromCharCode(65+oi);
+        return `<label class="opt" data-letter="${letter}"><input type="radio" name="redoans" value="${letter}"><span class="k">${letter}.</span><span>${esc(o)}</span></label>`;
+      }).join('')}</div>
+      <div class="redo-fb"></div>
+    </div>`;
+  }
+  if(x.t==='fill'){
+    return `<div class="redo-panel" data-key="${escAttr(x.k)}">
+      ${renderFillCode(q,{})}
+      <div class="row" style="margin-top:8px"><button class="btn primary sm" data-redosubmit>提交批改</button></div>
+      <div class="redo-fb"></div>
+    </div>`;
+  }
+  return `<div class="redo-panel" data-key="${escAttr(x.k)}">
+    ${renderCode(q.body)}
+    <label class="f" style="margin-top:8px">粘贴代码</label>
+    <textarea class="code" data-redocode placeholder="粘贴完整代码…"></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn primary sm" data-redosubmit>提交批改</button></div>
+    <div class="redo-fb"></div>
+  </div>`;
+}
+
+function showRedoResult(x,isRight,panel){
+  const fb=panel.querySelector('.redo-fb');
+  if(isRight){
+    panel.querySelectorAll('.opt input').forEach(r=>r.disabled=true);
+    fb.innerHTML=`<div class="hint" style="border-left-color:var(--green)">
+      <div class="correct-line">✔ 回答正确</div>
+      <div style="margin-top:6px">是否移出错题本？</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn ghost sm" data-keep>A. 先留着</button>
+        <button class="btn danger sm" data-remove>B. 移出去</button>
+      </div>
+    </div>`;
+    fb.querySelector('[data-keep]').onclick=()=>toast('已保留在错题本');
+    fb.querySelector('[data-remove]').onclick=()=>{
+      const w=store.get('wrong',{});delete w[x.k];store.set('wrong',w);
+      redoKey=null;renderWrong();toast('已移出错题本');
+    };
+  }else{
+    fb.innerHTML=`<div class="hint" style="border-left-color:var(--red)">
+      <div class="wrong-line">✘ 回答错误</div>
+      ${x.t==='choice'?`<div>正确答案：<b>${esc(x.q.answer)}</b></div>`:''}
+    </div>`;
+  }
+}
+
+function bindRedoEvents(list){
+  const find=(k)=>list.find(x=>x.k===k);
+  $$('#wrongStage .redo-panel .opt input').forEach(r=>r.onchange=()=>{
+    const panel=r.closest('.redo-panel');const x=find(panel.dataset.key);
+    if(!x)return;
+    const isRight=(r.value===x.q.answer);
+    if(panel.dataset.recorded!=='1'){savePracticeHistory(x.t,isRight);panel.dataset.recorded='1';}
+    showRedoResult(x,isRight,panel);
+  });
+  $$('#wrongStage [data-redosubmit]').forEach(b=>b.onclick=()=>{
+    const panel=b.closest('.redo-panel');const x=find(panel.dataset.key);
+    if(!x)return;
+    let ans='';
+    if(x.t==='fill'){ans={};panel.querySelectorAll('.fill-in input').forEach(inp=>ans[inp.dataset.fillPos]=inp.value);}
+    else ans=panel.querySelector('[data-redocode]').value;
+    const g=gradeQuestion(x.t,x.q,ans);
+    const isRight=(g.earned>=typePoints[x.t]-0.001);
+    if(panel.dataset.recorded!=='1'){savePracticeHistory(x.t,isRight);panel.dataset.recorded='1';}
+    showRedoResult(x,isRight,panel);
+  });
+}
+
 function renderWrong(){
   const wrong=store.get('wrong',{});
   const wType=$('#wType').value;
   const keys=Object.keys(wrong).filter(k=>{const [t]=k.split(/:(.+)/);return wType==='all'||t===wType;});
   const stage=$('#wrongStage');
-  if(!keys.length){stage.innerHTML='<div class="card empty">暂无错题 🎉</div>';return;}
+  if(!keys.length){stage.innerHTML='<div class="card empty">暂无错题 🎉</div>';redoKey=null;return;}
   const list=keys.map(k=>{const q=findQ(k);const [t]=k.split(/:(.+)/);return {k,t,q,wt:wrong[k]};}).filter(x=>x.q);
-  stage.innerHTML=`<div class="card muted">共 ${list.length} 道错题，点击「重做」进入专项刷题。回答正确后自动移出错题本。</div>`+
-    list.map((x,i)=>`<div class="list-item">
-      <span class="pill">${i+1}</span>
-      <span class="tag ${typeTag[x.t]}">${typeName[x.t]}</span>
-      <div style="flex:1">
-        ${x.t==='choice'?chapterPill(x.q):''}
-        ${fullQuestionHtml(x.q,x.t)}
-        <div class="muted">${x.wt.manual?'手动添加于':'错误于'} ${new Date(x.wt.t).toLocaleString()}</div>
+  stage.innerHTML=`<div class="card muted">共 ${list.length} 道错题，点击「重做」可在下方直接作答。回答正确后可选是否移出错题本。</div>`+
+    list.map((x,i)=>`
+      <div class="list-item">
+        <span class="pill">${i+1}</span>
+        <span class="tag ${typeTag[x.t]}">${typeName[x.t]}</span>
+        <div style="flex:1">
+          ${x.t==='choice'?chapterPill(x.q):''}
+          ${fullQuestionHtml(x.q,x.t)}
+          <div class="muted">${x.wt.manual?'手动添加于':'错误于'} ${new Date(x.wt.t).toLocaleString()}</div>
+        </div>
+        <button class="btn primary sm" data-redo="${escAttr(x.k)}">${redoKey===x.k?'收起':'重做'}</button>
+        <button class="btn ghost sm" data-del="${escAttr(x.k)}">移除</button>
       </div>
-      <button class="btn primary sm" data-redo="${escAttr(x.k)}">重做</button>
-      <button class="btn ghost sm" data-del="${escAttr(x.k)}">移除</button>
-    </div>`).join('');
+      ${redoKey===x.k?redoPanelHtml(x):''}
+    `).join('');
   $$('#wrongStage [data-redo]').forEach(b=>b.onclick=()=>{
-    const k=b.dataset.redo;const [t]=k.split(/:(.+)/);
-    practice.type=t;practice.wrongOnly=true;practice.index=0;
-    $('#pType').value=t;$('#pWrong').checked=true;
-    showView('practice');renderPracticeEntry();
+    const k=b.dataset.redo;redoKey=(redoKey===k?null:k);renderWrong();
   });
   $$('#wrongStage [data-del]').forEach(b=>b.onclick=()=>{
-    const w=store.get('wrong',{});delete w[b.dataset.del];store.set('wrong',w);renderWrong();
+    const w=store.get('wrong',{});delete w[b.dataset.del];store.set('wrong',w);redoKey=null;renderWrong();
   });
+  bindRedoEvents(list);
 }
 $('#wType').onchange=()=>renderWrong();
 $('#clearWrong').onclick=()=>{if(confirm('确定清空全部错题吗？')){store.set('wrong',{});renderWrong();toast('已清空');}};
