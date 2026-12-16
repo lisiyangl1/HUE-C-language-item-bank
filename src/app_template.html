@@ -67,6 +67,8 @@ h3{font-size:16px}
 .tag.p{background:#e0f2fe;color:#0369a1}
 .pill{display:inline-block;padding:2px 9px;border-radius:8px;background:#f1f3f9;color:#4b5563;font-size:12px;font-weight:600}
 .pill.cp{background:#f5f3ff;color:#7c3aed}
+.pill.tp{background:#eefaf3;color:#15803d}
+.meta-tags{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 4px}
 
 /* 按钮 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 16px;border-radius:10px;font-weight:600;transition:.12s;border:1px solid transparent}
@@ -182,7 +184,7 @@ tr:hover td{background:#fafbfe}
       <div class="mode-card" id="goExam">
         <div class="ic">📝</div>
         <h3>随机模拟考试</h3>
-        <p>固定 17 题 · 100 分制：单选 10 题(30分) + 改错 1 题(10分) + 填空 1 题(10分) + 设计 5 题(50分)，支持计时、自动交卷与步骤打分。</p>
+        <p>固定 22 题 · 100 分制：单选 15 题(30分) + 改错 1 题(10分) + 填空 1 题(10分) + 设计 5 题(50分)，支持试卷难度选择、计时、自动交卷与步骤打分。</p>
       </div>
       <div class="mode-card" id="goPractice">
         <div class="ic">🎯</div>
@@ -204,6 +206,15 @@ tr:hover td{background:#fafbfe}
             <option value="bank">全部题库（随机）</option>
             <option value="wrong">错题本</option>
           </select>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="f" style="margin:0">试卷难度</label>
+          <select id="examDifficulty" class="input" style="width:auto">
+            <option value="易">简单</option>
+            <option value="中" selected>中等</option>
+            <option value="难">困难</option>
+          </select>
+          <span class="muted" id="examDiffHint"></span>
         </div>
         <div class="hint" id="examHint" style="margin-top:8px"></div>
         <div class="row" style="margin-top:8px">
@@ -334,7 +345,7 @@ const round1=n=>Math.round(n*10)/10;
 const today=()=>new Date().toISOString().slice(0,10);
 const typeName={choice:'单项选择',fill:'程序填空',error:'程序改错',design:'程序设计'};
 const typeTag={choice:'c',fill:'f',error:'e',design:'d'};
-const typePoints={choice:3,fill:10,error:10,design:10};
+const typePoints={choice:2,fill:10,error:10,design:10};
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),2200);}
 function openModal(html){$('#modalBody').innerHTML=html;$('#modalMask').classList.add('show');}
@@ -458,6 +469,15 @@ function renderFillCode(q, answers){
 /* 章节考点标签（仅选择题） */
 function chapterPill(q){
   return (q&&q.chapter)?`<span class="pill cp">${esc(q.chapter)}</span>`:'';
+}
+
+/* 章节 + 考点标签行（所有题型，答题后与答案一起展示） */
+function chapterTagsHtml(q){
+  if(!q)return '';
+  const parts=[];
+  if(q.chapter)parts.push(`<span class="pill cp">${esc(q.chapter)}</span>`);
+  if(q.tags&&q.tags.length)parts.push(...q.tags.map(t=>`<span class="pill tp">${esc(t)}</span>`));
+  return parts.length?`<div class="meta-tags">${parts.join('')}</div>`:'';
 }
 
 /* 完整题目展示（错题本/明细用）：选择题含选项，代码题含完整代码 */
@@ -615,8 +635,38 @@ function renderExamEntry(){
 }
 
 $('#startExamBtn').addEventListener('click',startExam);
-$('#examSource').onchange=()=>{settings.examSource=$('#examSource').value;store.set('settings',settings);updateExamHint();};
+$('#examSource').onchange=()=>{settings.examSource=$('#examSource').value;store.set('settings',settings);const w=$('#examSource').value==='wrong';$('#examDifficulty').disabled=w;$('#examDiffHint').textContent=w?'（错题本组卷不按难度筛选）':'';updateExamHint();};
 
+function difficultyRatio(mode){
+  if(mode==='易')return {易:0.6,中:0.3,难:0.1};
+  if(mode==='难')return {易:0.1,中:0.4,难:0.5};
+  return {易:0.25,中:0.5,难:0.25};
+}
+function pickByDifficulty(pool,total,ratio){
+  const buckets={易:[],中:[],难:[]};
+  pool.forEach(q=>{(buckets[q.difficulty]||(buckets[q.difficulty]=[])).push(q);});
+  const want={易:Math.round(total*ratio.易),中:Math.round(total*ratio.中)};
+  want.难=total-want.易-want.中;
+  const picked=[];
+  ['难','中','易'].forEach(d=>{
+    const need=want[d];
+    if(need<=0)return;
+    const avail=shuffle(buckets[d]||[]);
+    picked.push(...avail.slice(0,Math.min(need,avail.length)));
+  });
+  if(picked.length<total){
+    const rest=shuffle(pool.filter(q=>!picked.includes(q)));
+    picked.push(...rest.slice(0,total-picked.length));
+  }
+  return shuffle(picked.slice(0,total));
+}
+function pickOneByDifficulty(pool,pref){
+  for(const d of pref){
+    const avail=pool.filter(q=>q.difficulty===d);
+    if(avail.length)return shuffle(avail)[0];
+  }
+  return pool.length?shuffle(pool)[0]:null;
+}
 function buildPaper(source){
   if(source==='wrong'){
     const wrong=store.get('wrong',{});
@@ -628,17 +678,20 @@ function buildPaper(source){
     if(!qs.length)toast('错题本为空，无法组卷');
     return shuffle(qs);
   }
-  const ch=shuffle(bank.choice).slice(0,10);
-  const er=shuffle(bank.error).slice(0,1);
-  const fl=shuffle(bank.fill).slice(0,1);
-  const de=shuffle(bank.design).slice(0,5);
+  const mode=$('#examDifficulty').value||'中';
+  const ratio=difficultyRatio(mode);
+  const pref=(mode==='易')?['易','中','难']:(mode==='难')?['难','中','易']:['中','易','难'];
+  const ch=pickByDifficulty(bank.choice,15,ratio);
+  const er=pickOneByDifficulty(bank.error,pref);
+  const fl=pickOneByDifficulty(bank.fill,pref);
+  const de=pickByDifficulty(bank.design,5,ratio);
   const qs=[];
-  ch.forEach(q=>qs.push({type:'choice',key:qkey('choice',q.id),q,points:3}));
-  er.forEach(q=>qs.push({type:'error',key:qkey('error',q.id),q,points:10}));
-  fl.forEach(q=>qs.push({type:'fill',key:qkey('fill',q.id),q,points:10}));
-  de.forEach(q=>qs.push({type:'design',key:qkey('design',q.id),q,points:10}));
-  if(ch.length<10||er.length<1||fl.length<1||de.length<5){
-    toast('题库数量不足：需 单选≥10、改错≥1、填空≥1、设计≥5');
+  ch.forEach(q=>qs.push({type:'choice',key:qkey('choice',q.id),q,points:typePoints.choice}));
+  if(er)qs.push({type:'error',key:qkey('error',er.id),q:er,points:typePoints.error});
+  if(fl)qs.push({type:'fill',key:qkey('fill',fl.id),q:fl,points:typePoints.fill});
+  de.forEach(q=>qs.push({type:'design',key:qkey('design',q.id),q,points:typePoints.design}));
+  if(ch.length<15||!er||!fl||de.length<5){
+    toast('题库数量不足：需 单选≥15、改错≥1、填空≥1、设计≥5');
   }
   return qs;
 }
@@ -647,7 +700,7 @@ function startExam(){
   const source=$('#examSource').value;
   const qs=buildPaper(source);
   if(source==='wrong'){if(qs.length<1){toast('错题本为空，无法组卷');return;}}
-  else if(qs.length<17){toast('题库数量不足，无法组卷');return;}
+  else if(qs.length<22){toast('题库数量不足，无法组卷');return;}
   exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null};
   store.del('exam_state');
   renderExamStage();
@@ -732,7 +785,7 @@ function renderQuestionCard(item,i,isExam){
   }else if(item.type==='design'){
     answerUI=renderCode(q.body)+`<label class="f">请把编写完成的完整代码粘贴到下方（在 BEGIN/END 之间编写）</label><textarea class="code" data-code="${escAttr(key)}" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>`;
   }
-  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(item.type==='choice'?chapterPill(q):'')+`<span class="pill">${item.points}分</span>`;
+  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+chapterPill(q)+`<span class="pill">${item.points}分</span>`;
   return `<div class="card" id="eq_${i}"><div class="head"><span class="qnum-badge">${i+1}</span>${tag}</div>${answerUI}</div>`;
 }
 function bindQuestionEvents(isExam){
@@ -910,7 +963,7 @@ function practiceList(){
     if(practice.type!=='all'&&practice.type!==t)return;
     bank[t].forEach(q=>{
       const key=qkey(t,q.id);
-      if(practice.diff!=='all'&&t==='choice'&&q.difficulty!==practice.diff)return;
+      if(practice.diff!=='all'&&q.difficulty!==practice.diff)return;
       if(practice.wrongOnly){if(!wrong[key])return;}
       list.push({type:t,key,q});
     });
@@ -985,7 +1038,7 @@ function renderPracticeBody(){
   }else if(item.type==='design'){
     answerUI=renderCode(q.body)+`<label class="f">粘贴编写完成的完整代码</label><textarea class="code" id="pcode" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
   }
-  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(item.type==='choice'?`${q.difficulty?`<span class="pill">${esc(q.difficulty)}</span>`:''}${chapterPill(q)}`:'');
+  const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(q.difficulty?`<span class="pill">${esc(q.difficulty)}</span>`:'')+chapterPill(q);
   $('#practiceStage').innerHTML=`
     <div class="card">
       <div class="spread" style="margin-bottom:8px">
@@ -1057,10 +1110,11 @@ function submitPractice(item,key){
 
 function stdAnswerHtml(item){
   const q=item.q;
-  if(item.type==='choice')return `<div class="ansbox"><b>标准答案</b>：${esc(q.answer)}</div>`;
-  if(item.type==='fill')return `<div class="ansbox"><b>标准答案</b><br>${Object.keys(q.answers).map(k=>'第 '+k+' 空：<b>'+esc(q.answers[k])+'</b>').join('<br>')}</div>`;
-  if(item.type==='error')return `<div class="ansbox"><b>标准答案</b><pre>${esc(Object.keys(q.answers).map(k=>'位置 '+k+'：'+q.answers[k]).join('\n'))}</pre></div>`;
-  return `<div class="ansbox"><b>参考答案</b><pre>${esc(q.reference)}</pre></div>`;
+  const meta=chapterTagsHtml(q);
+  if(item.type==='choice')return meta+`<div class="ansbox"><b>标准答案</b>：${esc(q.answer)}</div>`;
+  if(item.type==='fill')return meta+`<div class="ansbox"><b>标准答案</b><br>${Object.keys(q.answers).map(k=>'第 '+k+' 空：<b>'+esc(q.answers[k])+'</b>').join('<br>')}</div>`;
+  if(item.type==='error')return meta+`<div class="ansbox"><b>标准答案</b><pre>${esc(Object.keys(q.answers).map(k=>'位置 '+k+'：'+q.answers[k]).join('\n'))}</pre></div>`;
+  return meta+`<div class="ansbox"><b>参考答案</b><pre>${esc(q.reference)}</pre></div>`;
 }
 function showHistoricalResult(item,key){
   const isRight=(practice.results[key]==='right');
