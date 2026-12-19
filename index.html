@@ -93,6 +93,7 @@ label.f{display:block;font-weight:600;margin-bottom:6px;font-size:13px;color:#3a
 .code{background:#0f172a;color:#dbe4f3;border-radius:12px;padding:16px;overflow:auto;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:13.5px;line-height:1.7;white-space:pre-wrap;overflow-wrap:break-word;margin:10px 0}
 .code .hl{background:rgba(250,204,21,.16);color:#fde68a;border-radius:4px}
 .code .marker{color:#7dd3fc;font-weight:600}
+.stem-card{background:#f6f8fc;border:1px solid var(--line);border-radius:10px;padding:12px 14px;color:#1f2937;font-size:14px;line-height:1.75;white-space:pre-wrap;overflow-wrap:break-word;margin:8px 0}
 .fill-in{display:inline-block;vertical-align:middle}
 .fill-in input{width:82px;padding:2px 8px;border:1.5px solid #f59e0b;border-radius:6px;background:#fffbea;color:#1f2937;font-family:ui-monospace,Consolas,monospace;font-size:13px;text-align:center}
 .fill-in input:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(47,107,255,.15)}
@@ -452,6 +453,22 @@ function renderCode(text){
   const h=esc(text).replace(/(\/\*+\s*(?:FILL|ERROR|BEGIN|END)\s*\*+\/)/g,'<span class="marker">$1</span>');
   return '<pre class="code">'+h+'</pre>';
 }
+/* 拆分代码题：题干（注释块）与代码框架分离 */
+function splitCodeBody(body){
+  const s=String(body||'');
+  const m=s.match(/^(\/\*[\s\S]*?\*\/)\s*([\s\S]*)$/);
+  if(m)return {head:m[1].trim(), code:m[2].trim()};
+  return {head:'', code:s};
+}
+/* 代码题完整展示：题干用浅色卡片、代码框架用深色块，避免题干被代码块淹没 */
+function renderCodeQuestion(q){
+  const parts=splitCodeBody(q.body);
+  let h='';
+  if(parts.head)h+=`<div class="stem-card">${esc(parts.head).replace(/\n/g,'<br>')}</div>`;
+  if(parts.code)h+=renderCode(parts.code);
+  if(!h)h=renderCode(q.body||'');
+  return h;
+}
 function renderFillCode(q, answers){
   // 将空白处替换为输入框
   const body=q.body||'';
@@ -495,6 +512,7 @@ function fullQuestionHtml(q,t){
     }
     return h;
   }
+  if(t==='error'||t==='design')return renderCodeQuestion(q);
   return `<pre class="code" style="margin:6px 0 0;white-space:pre-wrap">${esc(q.body||'')}</pre>`;
 }
 
@@ -596,9 +614,20 @@ function recordProgress(key,type,isRight){
   if(isRight)p.correct++;
   prog[key]=p;
   store.set('progress',prog);
-  if(wasFirst&&isRight){
-    const mastered=store.get('mastered',{});
-    if(!mastered[key]){mastered[key]={t:Date.now(),type};store.set('mastered',mastered);}
+  // 掌握与错题本同步：做对即掌握，做错移除掌握并归入错题本；
+  // 手动加入错题本的题，即使做对也保留在错题本、不自动掌握
+  const mastered=store.get('mastered',{});
+  const wrong=store.get('wrong',{});
+  if(isRight){
+    if(wrong[key]&&wrong[key].manual){
+      if(mastered[key]){delete mastered[key];store.set('mastered',mastered);}
+    }else{
+      if(!mastered[key]){mastered[key]={t:Date.now(),type};store.set('mastered',mastered);}
+      if(wrong[key]){delete wrong[key];store.set('wrong',wrong);}
+    }
+  }else{
+    if(mastered[key]){delete mastered[key];store.set('mastered',mastered);}
+    if(!wrong[key]){wrong[key]={t:Date.now(),type};store.set('wrong',wrong);}
   }
   return wasFirst;
 }
@@ -606,8 +635,17 @@ function isWrongKey(key){return !!store.get('wrong',{})[key];}
 function isMasteredKey(key){return !!store.get('mastered',{})[key];}
 function toggleWrong(key,type){
   const wrong=store.get('wrong',{});
-  if(wrong[key]){delete wrong[key];toast('已移出错题本');}
-  else{wrong[key]={t:Date.now(),type,manual:true};toast('已加入错题本');}
+  const mastered=store.get('mastered',{});
+  if(wrong[key]){
+    delete wrong[key];
+    const prog=store.get('progress',{});
+    if(prog[key]&&prog[key].correct>0&&!mastered[key]){mastered[key]={t:Date.now(),type};store.set('mastered',mastered);}
+    toast('已移出错题本');
+  }else{
+    wrong[key]={t:Date.now(),type,manual:true};
+    if(mastered[key]){delete mastered[key];store.set('mastered',mastered);}
+    toast('已加入错题本');
+  }
   store.set('wrong',wrong);
 }
 
@@ -826,9 +864,9 @@ function renderQuestionCard(item,i,isExam){
     answerUI=renderFillCode(q,exam.answers[key]||{});
     answerUI+='<div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>';
   }else if(item.type==='error'){
-    answerUI=renderCode(q.body)+`<label class="f">请把改正后的完整代码粘贴到下方（可先在 DevC++ 中调试）</label><textarea class="code" data-code="${escAttr(key)}" placeholder="粘贴改正后的完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>`;
+    answerUI=renderCodeQuestion(q)+`<label class="f">请把改正后的完整代码粘贴到下方（可先在 DevC++ 中调试）</label><textarea class="code" data-code="${escAttr(key)}" placeholder="粘贴改正后的完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>`;
   }else if(item.type==='design'){
-    answerUI=renderCode(q.body)+`<label class="f">请把编写完成的完整代码粘贴到下方（在 BEGIN/END 之间编写）</label><textarea class="code" data-code="${escAttr(key)}" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>`;
+    answerUI=renderCodeQuestion(q)+`<label class="f">请把编写完成的完整代码粘贴到下方（在 BEGIN/END 之间编写）</label><textarea class="code" data-code="${escAttr(key)}" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm copy-btn" data-copy>一键复制题目代码</button></div>`;
   }
   const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+chapterPill(q)+`<span class="pill">${item.points}分</span>`;
   return `<div class="card" id="eq_${i}"><div class="head"><span class="qnum-badge">${i+1}</span>${tag}</div>${answerUI}</div>`;
@@ -887,17 +925,18 @@ function submitExam(auto){
 
 function gradePaper(){
   const per=[];let total=0,fullMark=0;
-  const wrong=store.get('wrong',{});
+  const ps=store.get('practice_state',{});
+  ps.results=ps.results||{};
   exam.questions.forEach(item=>{
     fullMark+=item.points;
     const g=gradeQuestion(item.type,item.q,exam.answers[item.key]);
     total+=g.earned;
     const isRight=g.earned>=item.points-0.001;
     recordProgress(item.key,item.type,isRight);
-    if(isRight)delete wrong[item.key];else wrong[item.key]={t:Date.now(),type:item.type};
+    ps.results[item.key]=isRight?'right':'wrong';
     per.push({key:item.key,type:item.type,points:item.points,earned:g.earned,notes:g.notes,ans:exam.answers[item.key],q:item.q});
   });
-  store.set('wrong',wrong);
+  store.set('practice_state',ps);
   return {total:round1(total),fullMark:round1(fullMark),per};
 }
 
@@ -948,9 +987,30 @@ function showResult(result,title,onScoreChange){
         st.className='status-line '+(f2?'correct-line':'wrong-line');
       }
     }
+    const full=v>=p.points-0.001;
     const wrong=store.get('wrong',{});
-    if(v>=p.points-0.001)delete wrong[p.key];else wrong[p.key]={t:Date.now(),type:p.type};
-    store.set('wrong',wrong);
+    const mastered=store.get('mastered',{});
+    const prog=store.get('progress',{});
+    const pp=prog[p.key]||{attempts:0,correct:0};
+    const manualWrong=!!(wrong[p.key]&&wrong[p.key].manual);
+    if(full){
+      if(manualWrong){
+        if(mastered[p.key]){delete mastered[p.key];store.set('mastered',mastered);}
+      }else{
+        delete wrong[p.key];
+        if(!mastered[p.key]){mastered[p.key]={t:Date.now(),type:p.type};store.set('mastered',mastered);}
+        if(pp.correct<1){pp.correct=1;prog[p.key]=pp;store.set('progress',prog);}
+        store.set('wrong',wrong);
+      }
+    }else{
+      wrong[p.key]={t:Date.now(),type:p.type};
+      store.set('wrong',wrong);
+      if(mastered[p.key]){delete mastered[p.key];store.set('mastered',mastered);}
+    }
+    const ps=store.get('practice_state',{});
+    ps.results=ps.results||{};
+    ps.results[p.key]=(full&&!manualWrong)?'right':'wrong';
+    store.set('practice_state',ps);
     result.total=round1(result.per.reduce((s,x)=>s+x.earned,0));
     const big=$('.score-hero .big');if(big)big.textContent=result.total;
     const grade=$('.score-hero .grade');if(grade)grade.innerHTML='满分 '+fullMark+' 分 · '+(result.total>=fullMark*0.6?'及格':'未及格')+' · 答对 '+result.per.filter(x=>x.earned>0).length+'/'+result.per.length+' 题';
@@ -976,7 +1036,7 @@ function renderResultItem(p,i){
   }else if(p.type==='fill'){
     stemText=`<div class="ansbox" style="background:#f8fafc">${esc(p.q.body).replace(/\n/g,'<br>')}</div>`;
   }else if(p.type==='error'||p.type==='design'){
-    stemText=renderCode(p.q.body);
+    stemText=renderCodeQuestion(p.q);
   }
   if(p.type==='choice'){
     stdText='正确答案：'+p.q.answer;
@@ -1097,9 +1157,9 @@ function renderPracticeBody(){
   }else if(item.type==='fill'){
     answerUI=renderFillCode(q,null)+`<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
   }else if(item.type==='error'){
-    answerUI=renderCode(q.body)+`<label class="f">粘贴改正后的完整代码</label><textarea class="code" id="pcode" placeholder="粘贴改正后的完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
+    answerUI=renderCodeQuestion(q)+`<label class="f">粘贴改正后的完整代码</label><textarea class="code" id="pcode" placeholder="粘贴改正后的完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
   }else if(item.type==='design'){
-    answerUI=renderCode(q.body)+`<label class="f">粘贴编写完成的完整代码</label><textarea class="code" id="pcode" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
+    answerUI=renderCodeQuestion(q)+`<label class="f">粘贴编写完成的完整代码</label><textarea class="code" id="pcode" placeholder="粘贴完整可运行代码…"></textarea><div class="row" style="margin-top:6px"><button class="btn ghost sm" id="pcopy">一键复制题目代码</button></div>`;
   }
   const tag=`<span class="tag ${typeTag[item.type]}">${typeName[item.type]}</span>`+(q.difficulty?`<span class="pill">${esc(q.difficulty)}</span>`:'')+chapterPill(q);
   $('#practiceStage').innerHTML=`
@@ -1141,9 +1201,6 @@ function submitPractice(item,key){
   practice.results[key]=isRight?'right':'wrong';
   savePracticeState();
   recordProgress(key,item.type,isRight);
-  const wrong=store.get('wrong',{});
-  if(isRight)delete wrong[key];else wrong[key]={t:Date.now(),type:item.type};
-  store.set('wrong',wrong);
   const addBtn=$('#pAddWrong');
   if(addBtn)addBtn.textContent=isWrongKey(key)?'已在错题本':'加入错题本';
   savePracticeHistory(item.type,isRight);
@@ -1252,7 +1309,7 @@ function redoPanelHtml(x){
     </div>`;
   }
   return `<div class="redo-panel" data-key="${escAttr(x.k)}">
-    ${renderCode(q.body)}
+    ${renderCodeQuestion(q)}
     <label class="f" style="margin-top:8px">粘贴代码</label>
     <textarea class="code" data-redocode placeholder="粘贴完整代码…"></textarea>
     <div class="row" style="margin-top:8px"><button class="btn primary sm" data-redosubmit>提交批改</button></div>
@@ -1342,16 +1399,18 @@ $('#clearWrong').onclick=()=>{if(confirm('确定清空全部错题吗？')){stor
 
 /* ================= 统计 ================= */
 function renderStats(){
-  const prog=store.get('progress',{});
+  const mastered=store.get('mastered',{});
   const hist=store.get('history',{exam:[],practice:[]});
   const stage=$('#statsStage');
-  const typeStats={choice:{a:0,c:0},fill:{a:0,c:0},error:{a:0,c:0},design:{a:0,c:0}};
-  Object.entries(prog).forEach(([k,v])=>{const [t]=k.split(/:(.+)/);if(typeStats[t]){typeStats[t].a+=v.attempts;typeStats[t].c+=v.correct;}});
+  const typeStats={choice:{total:0,mastered:0},fill:{total:0,mastered:0},error:{total:0,mastered:0},design:{total:0,mastered:0}};
+  ['choice','fill','error','design'].forEach(t=>{
+    typeStats[t].total=bank[t].length;
+    bank[t].forEach(q=>{const key=qkey(t,q.id);if(mastered[key])typeStats[t].mastered++;});
+  });
   const rows=Object.keys(typeStats).map(t=>{
-    const s=typeStats[t];const rate=s.a?Math.round(s.c/s.a*100):0;
-    return `<tr><td><span class="tag ${typeTag[t]}">${typeName[t]}</span></td><td>${s.a}</td><td>${s.c}</td><td><div class="row" style="margin:0"><div class="bar"><i style="width:${rate}%"></i></div><b>${rate}%</b></div></td></tr>`;
+    const s=typeStats[t];const remain=Math.max(0,s.total-s.mastered);const rate=s.total?Math.round(s.mastered/s.total*100):0;
+    return `<tr><td><span class="tag ${typeTag[t]}">${typeName[t]}</span></td><td>${s.mastered}</td><td>${remain}</td><td><div class="row" style="margin:0"><div class="bar"><i style="width:${rate}%"></i></div><b>${rate}%</b></div></td></tr>`;
   }).join('');
-  const weak=Object.keys(typeStats).map(t=>({t,a:typeStats[t].a,r:typeStats[t].a?typeStats[t].c/typeStats[t].a:null})).filter(x=>x.r!==null&&x.a>=3).sort((a,b)=>a.r-b.r)[0];
   const examRows=hist.exam.slice(-30).reverse().map((e,i)=>`<tr><td>${new Date(e.date).toLocaleString()}</td><td><b>${e.score}</b> 分</td><td>${e.score>=60?'<span class="correct-line">及格</span>':'<span class="wrong-line">不及格</span>'}</td><td><button class="btn ghost sm" data-exam="${i}">查看明细</button></td></tr>`).join('');
   stage.innerHTML=`
     <div class="grid g3" style="margin-bottom:16px">
@@ -1359,8 +1418,8 @@ function renderStats(){
       <div class="stat-box"><div class="num">${hist.exam.length}</div><div class="lbl">模拟考试次数</div></div>
       <div class="stat-box"><div class="num">${hist.exam.length?Math.max(...hist.exam.map(e=>e.score)):'—'}</div><div class="lbl">历史最高分</div></div>
     </div>
-    <div class="card"><h2>题型正确率</h2><table><thead><tr><th>题型</th><th>作答次数</th><th>答对次数</th><th>正确率</th></tr></thead><tbody>${rows||'<tr><td colspan=4 class=muted>暂无数据</td></tr>'}</tbody></table>
-    ${weak?`<div class="hint" style="margin-top:12px"><b>薄弱题型分析</b>：当前最薄弱的是「${typeName[weak.t]}」，正确率仅 ${Math.round(weak.r*100)}%，建议加强该题型专项训练。</div>`:''}
+    <div class="card"><h2>各题型掌握进度</h2><table><thead><tr><th>题型</th><th>已掌握</th><th>剩余</th><th>掌握进度</th></tr></thead><tbody>${rows||'<tr><td colspan=4 class=muted>暂无数据</td></tr>'}</tbody></table>
+    <div class="hint" style="margin-top:12px">掌握标准：该题曾答对即计入「已掌握」；只答错、未作答的题计入「剩余」。</div>
     </div>
     <div class="card"><h2>历次模拟考试</h2><table><thead><tr><th>考试时间</th><th>得分</th><th>结果</th><th></th></tr></thead><tbody>${examRows||'<tr><td colspan=4 class=muted>暂无考试记录</td></tr>'}</tbody></table></div>`;
   $$('#statsStage [data-exam]').forEach(b=>b.onclick=()=>{
