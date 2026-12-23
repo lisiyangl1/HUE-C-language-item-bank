@@ -134,6 +134,12 @@ label.f{display:block;font-weight:600;margin-bottom:6px;font-size:13px;color:#3a
 .score-hero{text-align:center;padding:26px}
 .score-hero .big{font-size:56px;font-weight:900;line-height:1}
 .score-hero .grade{font-size:16px;color:var(--muted);margin-top:8px}
+.type-score-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
+.type-score-item{background:#f6f8fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;text-align:center}
+.type-score-item .tname{font-size:12px;color:var(--muted)}
+.type-score-item .tval{font-size:18px;font-weight:800;margin-top:2px}
+.type-score-item .tfull{font-size:11px;color:var(--muted)}
+@media(max-width:640px){.type-score-grid{grid-template-columns:repeat(2,1fr)}}
 .pass{color:var(--green)}.fail{color:var(--red)}
 .qresult{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
 .qresult .head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
@@ -606,7 +612,7 @@ function gradeQuestion(type,q,ans){
 }
 
 /* ================= 掌握度 & 错题本 ================= */
-function recordProgress(key,type,isRight){
+function recordProgress(key,type,isRight,keepWrongOnRight){
   const prog=store.get('progress',{});
   const p=prog[key]||{attempts:0,correct:0};
   const wasFirst=p.attempts===0;
@@ -615,15 +621,17 @@ function recordProgress(key,type,isRight){
   prog[key]=p;
   store.set('progress',prog);
   // 掌握与错题本同步：做对即掌握，做错移除掌握并归入错题本；
-  // 手动加入错题本的题，即使做对也保留在错题本、不自动掌握
+  // 手动加入错题本的题，即使做对也保留在错题本、不自动掌握；
+  // keepWrongOnRight（错题本组卷考试）：做对不自动移出错题本，可由用户手动移出
   const mastered=store.get('mastered',{});
   const wrong=store.get('wrong',{});
+  const isManual=!!(wrong[key]&&wrong[key].manual);
   if(isRight){
-    if(wrong[key]&&wrong[key].manual){
+    if(isManual){
       if(mastered[key]){delete mastered[key];store.set('mastered',mastered);}
     }else{
       if(!mastered[key]){mastered[key]={t:Date.now(),type};store.set('mastered',mastered);}
-      if(wrong[key]){delete wrong[key];store.set('wrong',wrong);}
+      if(!keepWrongOnRight && wrong[key]){delete wrong[key];store.set('wrong',wrong);}
     }
   }else{
     if(mastered[key]){delete mastered[key];store.set('mastered',mastered);}
@@ -670,7 +678,7 @@ function updateExamHint(){
   const wrong=store.get('wrong',{});
   const n=Object.keys(wrong).length;
   $('#examHint').innerHTML=($('#examSource').value==='wrong')
-    ? `从错题本随机抽取全部错题组卷（当前共 <b>${n}</b> 道），按题型计分：选择 2 分/题、代码题 10 分/题，总分 = 错题分值之和。`
+    ? `从错题本按普通考试结构组卷（当前共 <b>${n}</b> 道错题）：单选 15×2分 → 改错 1×10分 → 填空 1×10分 → 设计 5×10分；某类错题不足时取全部该类错题，做对的题不会自动移出错题本，可在交卷后手动移出。`
     : '固定 <b>22 题 / 100 分</b>：单选 15×2分 → 程序改错 1×10分 → 程序填空 1×10分 → 程序设计 5×10分；已做过的题目不参与组卷（错题除外），各题型内随机抽取。';
 }
 function renderExamEntry(){
@@ -719,12 +727,20 @@ function pickOneByDifficulty(pool,pref){
 function buildPaper(source, useAll){
   if(source==='wrong'){
     const wrong=store.get('wrong',{});
-    const qs=Object.keys(wrong).map(k=>{
+    const wrongQs=Object.keys(wrong).map(k=>{
       const q=findQ(k);if(!q)return null;
       const [t]=k.split(/:(.+)/);
       return {type:t,key:k,q,points:typePoints[t]};
     }).filter(Boolean);
-    if(!qs.length)toast('错题本为空，无法组卷');
+    if(!wrongQs.length){toast('错题本为空，无法组卷');return [];}
+    // 与普通模拟考试同结构：单选 15 + 改错 1 + 填空 1 + 设计 5；某类错题不足则取全部该类错题
+    const byType=t=>shuffle(wrongQs.filter(x=>x.type===t));
+    const take=(arr,n)=>arr.slice(0,Math.min(n,arr.length));
+    const qs=[];
+    take(byType('choice'),15).forEach(x=>qs.push(x));
+    take(byType('error'),1).forEach(x=>qs.push(x));
+    take(byType('fill'),1).forEach(x=>qs.push(x));
+    take(byType('design'),5).forEach(x=>qs.push(x));
     return shuffle(qs);
   }
   const mode=$('#examDifficulty').value||'中';
@@ -748,15 +764,15 @@ function startExam(){
   if(source==='wrong'){
     const qs=buildPaper('wrong');
     if(qs.length<1){toast('错题本为空，无法组卷');return;}
-    beginExam(qs);
+    beginExam(qs,'wrong');
     return;
   }
   const qs=buildPaper('bank', false);
   if(qs.length<22){promptInsufficient();return;}
-  beginExam(qs);
+  beginExam(qs,'bank');
 }
-function beginExam(qs){
-  exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null};
+function beginExam(qs, source){
+  exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null,source:source||'bank'};
   store.del('exam_state');
   renderExamStage();
   saveExamState();
@@ -782,19 +798,19 @@ function promptInsufficient(){
     updateExamHint();
     startExam();
   };
-  $('#insAll').onclick=()=>{closeModal();beginExam(buildPaper('bank', true));};
+  $('#insAll').onclick=()=>{closeModal();beginExam(buildPaper('bank', true),'bank');};
   $('#insCancel').onclick=()=>closeModal();
 }
 function resumeExam(saved){
   const qs=[];
   (saved.qkeys||[]).forEach(k=>{const q=findQ(k);if(q){const [t]=k.split(/:(.+)/);qs.push({type:t,key:k,q,points:typePoints[t]});}});
   if(qs.length!==(saved.qkeys||[]).length){toast('题库已变动，无法恢复原试卷，请重新开始');return;}
-  exam={durationMin:saved.durationMin,startAt:saved.startAt,questions:qs,answers:saved.answers||{},submitted:false,result:null};
+  exam={durationMin:saved.durationMin,startAt:saved.startAt,questions:qs,answers:saved.answers||{},submitted:false,result:null,source:saved.source||'bank'};
   renderExamStage();startTimer();toast('已恢复上次考试');
 }
 function saveExamState(){
   if(!exam)return;
-  store.set('exam_state',{durationMin:exam.durationMin,startAt:exam.startAt,answers:exam.answers,qkeys:exam.questions.map(q=>q.key),submitted:exam.submitted});
+  store.set('exam_state',{durationMin:exam.durationMin,startAt:exam.startAt,answers:exam.answers,qkeys:exam.questions.map(q=>q.key),submitted:exam.submitted,source:exam.source});
 }
 function startTimer(){
   clearInterval(examTimer);
@@ -927,12 +943,13 @@ function gradePaper(){
   const per=[];let total=0,fullMark=0;
   const ps=store.get('practice_state',{});
   ps.results=ps.results||{};
+  const keepWrongOnRight=exam&&exam.source==='wrong';
   exam.questions.forEach(item=>{
     fullMark+=item.points;
     const g=gradeQuestion(item.type,item.q,exam.answers[item.key]);
     total+=g.earned;
     const isRight=g.earned>=item.points-0.001;
-    recordProgress(item.key,item.type,isRight);
+    recordProgress(item.key,item.type,isRight,keepWrongOnRight);
     ps.results[item.key]=isRight?'right':'wrong';
     per.push({key:item.key,type:item.type,points:item.points,earned:g.earned,notes:g.notes,ans:exam.answers[item.key],q:item.q});
   });
@@ -941,16 +958,27 @@ function gradePaper(){
 }
 
 /* ================= 结果展示 ================= */
+function typeSummary(per){
+  const sum={choice:{earned:0,points:0},fill:{earned:0,points:0},error:{earned:0,points:0},design:{earned:0,points:0}};
+  (per||[]).forEach(p=>{if(sum[p.type]){sum[p.type].earned=round1(sum[p.type].earned+(p.earned||0));sum[p.type].points+=p.points;}});
+  return sum;
+}
+function typeScoreHtml(sum){
+  const order=[['choice','单项选择'],['error','程序改错'],['fill','程序填空'],['design','程序设计']];
+  return `<div class="type-score-grid">${order.map(([t,name])=>`<div class="type-score-item" data-ts="${t}"><div class="tname">${name}</div><div class="tval">${sum[t].earned}</div><div class="tfull">/ ${sum[t].points} 分</div></div>`).join('')}</div>`;
+}
 function showResult(result,title,onScoreChange){
   const fullMark=result.fullMark||100;
   const allCorrect=result.per.every(p=>p.earned>=p.points-0.001);
   const pass=result.total>=fullMark*0.6;
+  const sum=typeSummary(result.per);
   const html=`
     <h2 style="text-align:center">${title}</h2>
     <div class="score-hero">
       <div class="big ${pass?'pass':'fail'}">${result.total}</div>
       <div class="grade">满分 ${fullMark} 分 · ${pass?'及格':'未及格'} · 答对 ${result.per.filter(p=>p.earned>0).length}/${result.per.length} 题</div>
     </div>
+    <div id="typeScore">${typeScoreHtml(sum)}</div>
     <div style="text-align:center;margin-bottom:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
       <button class="btn primary" id="resExam">再考一次</button>
       <button class="btn ghost" id="closeResult">关闭</button>
@@ -1014,6 +1042,7 @@ function showResult(result,title,onScoreChange){
     result.total=round1(result.per.reduce((s,x)=>s+x.earned,0));
     const big=$('.score-hero .big');if(big)big.textContent=result.total;
     const grade=$('.score-hero .grade');if(grade)grade.innerHTML='满分 '+fullMark+' 分 · '+(result.total>=fullMark*0.6?'及格':'未及格')+' · 答对 '+result.per.filter(x=>x.earned>0).length+'/'+result.per.length+' 题';
+    const ts=$('#typeScore');if(ts)ts.innerHTML=typeScoreHtml(typeSummary(result.per));
     if(onScoreChange)onScoreChange(result.total,result);
   };
   $$('#resultList input[data-idx]').forEach(inp=>{
@@ -1411,7 +1440,11 @@ function renderStats(){
     const s=typeStats[t];const remain=Math.max(0,s.total-s.mastered);const rate=s.total?Math.round(s.mastered/s.total*100):0;
     return `<tr><td><span class="tag ${typeTag[t]}">${typeName[t]}</span></td><td>${s.mastered}</td><td>${remain}</td><td><div class="row" style="margin:0"><div class="bar"><i style="width:${rate}%"></i></div><b>${rate}%</b></div></td></tr>`;
   }).join('');
-  const examRows=hist.exam.slice(-30).reverse().map((e,i)=>`<tr><td>${new Date(e.date).toLocaleString()}</td><td><b>${e.score}</b> 分</td><td>${e.score>=60?'<span class="correct-line">及格</span>':'<span class="wrong-line">不及格</span>'}</td><td><button class="btn ghost sm" data-exam="${i}">查看明细</button></td></tr>`).join('');
+  const examRows=hist.exam.slice(-30).reverse().map((e,i)=>{
+    const s=typeSummary((e.detail||{}).per);
+    const pass=e.score>=60;
+    return `<tr><td>${new Date(e.date).toLocaleString()}</td><td><b>${e.score}</b> 分<br><span class="${pass?'correct-line':'wrong-line'}" style="font-size:12px">${pass?'及格':'不及格'}</span></td><td>${s.choice.earned}</td><td>${s.error.earned}</td><td>${s.fill.earned}</td><td>${s.design.earned}</td><td><button class="btn ghost sm" data-exam="${i}">明细</button> <button class="btn danger sm" data-delexam="${i}">删除</button></td></tr>`;
+  }).join('');
   stage.innerHTML=`
     <div class="grid g3" style="margin-bottom:16px">
       <div class="stat-box"><div class="num">${hist.practice.length}</div><div class="lbl">累计刷题次数</div></div>
@@ -1421,12 +1454,22 @@ function renderStats(){
     <div class="card"><h2>各题型掌握进度</h2><table><thead><tr><th>题型</th><th>已掌握</th><th>剩余</th><th>掌握进度</th></tr></thead><tbody>${rows||'<tr><td colspan=4 class=muted>暂无数据</td></tr>'}</tbody></table>
     <div class="hint" style="margin-top:12px">掌握标准：该题曾答对即计入「已掌握」；只答错、未作答的题计入「剩余」。</div>
     </div>
-    <div class="card"><h2>历次模拟考试</h2><table><thead><tr><th>考试时间</th><th>得分</th><th>结果</th><th></th></tr></thead><tbody>${examRows||'<tr><td colspan=4 class=muted>暂无考试记录</td></tr>'}</tbody></table></div>`;
+    <div class="card"><h2>历次模拟考试</h2><table><thead><tr><th>考试时间</th><th>总分</th><th>单选/30</th><th>改错/10</th><th>填空/10</th><th>设计/50</th><th>操作</th></tr></thead><tbody>${examRows||'<tr><td colspan=7 class=muted>暂无考试记录</td></tr>'}</tbody></table></div>`;
   $$('#statsStage [data-exam]').forEach(b=>b.onclick=()=>{
     const rev=hist.exam.slice(-30).reverse();const e=rev[+b.dataset.exam];
     showResult(e.detail,'考试明细（'+new Date(e.date).toLocaleString()+'）',(total,detail)=>{
       e.score=total;e.detail=detail;store.set('history',hist);
     });
+  });
+  $$('#statsStage [data-delexam]').forEach(b=>b.onclick=()=>{
+    if(!confirm('确定删除这条考试记录吗？做题进度、错题本和掌握状态不会受影响。'))return;
+    const rev=hist.exam.slice(-30).reverse();
+    const target=rev[+b.dataset.delexam];
+    if(!target)return;
+    hist.exam=hist.exam.filter(x=>x!==target);
+    store.set('history',hist);
+    renderStats();
+    toast('已删除该考试记录');
   });
 }
 
