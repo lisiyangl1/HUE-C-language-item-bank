@@ -197,7 +197,7 @@ tr:hover td{background:#fafbfe}
       <div class="mode-card" id="goExam">
         <div class="ic">📝</div>
         <h3>随机模拟考试</h3>
-        <p>固定 22 题 · 100 分制：单选 15 题(30分) + 改错 1 题(10分) + 填空 1 题(10分) + 设计 5 题(50分)，支持试卷难度选择、计时、自动交卷与步骤打分。</p>
+        <p>自选题型与数量：单选 / 改错 / 填空 / 设计任选，每种题型数量自定义；题目来源可选全部题库、未做过或错题本，支持难度、计时、自动交卷与步骤打分。</p>
       </div>
       <div class="mode-card" id="goPractice">
         <div class="ic">🎯</div>
@@ -213,10 +213,18 @@ tr:hover td{background:#fafbfe}
     <div id="examConfig">
       <div class="card">
         <h2>考试设置</h2>
-        <div class="row">
-          <label class="f" style="margin:0">组卷来源</label>
+        <div class="muted" style="margin-bottom:10px">勾选要考的题型，并设置每种题型的数量：</div>
+        <div class="row" style="flex-wrap:wrap;gap:12px 20px">
+          <label class="row" style="margin:0"><input type="checkbox" id="tChoice" style="accent-color:var(--primary)"> 单项选择 <input type="number" id="nChoice" class="input" min="0" max="500" value="15" style="width:72px;margin-left:8px"> 题</label>
+          <label class="row" style="margin:0"><input type="checkbox" id="tError" style="accent-color:var(--primary)"> 程序改错 <input type="number" id="nError" class="input" min="0" max="200" value="1" style="width:72px;margin-left:8px"> 题</label>
+          <label class="row" style="margin:0"><input type="checkbox" id="tFill" style="accent-color:var(--primary)"> 程序填空 <input type="number" id="nFill" class="input" min="0" max="200" value="1" style="width:72px;margin-left:8px"> 题</label>
+          <label class="row" style="margin:0"><input type="checkbox" id="tDesign" style="accent-color:var(--primary)"> 程序设计 <input type="number" id="nDesign" class="input" min="0" max="200" value="5" style="width:72px;margin-left:8px"> 题</label>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <label class="f" style="margin:0">题目来源</label>
           <select id="examSource" class="input" style="width:auto">
-            <option value="bank">全部题库（随机）</option>
+            <option value="bank">全部题库</option>
+            <option value="undone">未做过</option>
             <option value="wrong">错题本</option>
           </select>
         </div>
@@ -403,6 +411,18 @@ let editsCache={},deletedCache=[],customCache=[];
 function reloadBank(){
   editsCache=store.get('edits',{});deletedCache=store.get('deleted',[]);customCache=store.get('custom',[]);
   buildBank();
+}
+function updateAnswer(key,field,value){
+  const [t,id]=key.split(/:(.+)/);
+  const orig=(BANK_RAW[t]||[]).find(q=>String(q.id)===id);
+  const base=editsCache[key]||orig;
+  if(!base)return false;
+  const updated=Object.assign({},base);
+  updated[field]=value;
+  editsCache[key]=updated;
+  persistBankDelta();
+  reloadBank();
+  return true;
 }
 function bankCounts(){return {choice:bank.choice.length,fill:bank.fill.length,error:bank.error.length,design:bank.design.length};}
 function findQ(k){const [t,id]=k.split(/:(.+)/);return (bank[t]||[]).find(q=>String(q.id)===id);}
@@ -610,6 +630,37 @@ function gradeQuestion(type,q,ans){
   if(type==='design')return gradeDesign(q,ans||'');
   return {earned:0,notes:[]};
 }
+function rejudgeItem(p){
+  // 用（修改后的）标准答案重新判分，同步更新得分、扣分点与掌握/错题本
+  const g=gradeQuestion(p.type,p.q,p.ans);
+  p.earned=g.earned;
+  p.notes=g.notes;
+  p.overridden=false;
+  const full=p.earned>=p.points-0.001;
+  const wrong=store.get('wrong',{});
+  const mastered=store.get('mastered',{});
+  const prog=store.get('progress',{});
+  const pp=prog[p.key]||{attempts:0,correct:0};
+  const manualWrong=!!(wrong[p.key]&&wrong[p.key].manual);
+  if(full){
+    if(manualWrong){
+      if(mastered[p.key]){delete mastered[p.key];store.set('mastered',mastered);}
+    }else{
+      delete wrong[p.key];
+      if(!mastered[p.key]){mastered[p.key]={t:Date.now(),type:p.type};store.set('mastered',mastered);}
+      if(pp.correct<1){pp.correct=1;prog[p.key]=pp;store.set('progress',prog);}
+      store.set('wrong',wrong);
+    }
+  }else{
+    wrong[p.key]={t:Date.now(),type:p.type};
+    store.set('wrong',wrong);
+    if(mastered[p.key]){delete mastered[p.key];store.set('mastered',mastered);}
+  }
+  const ps=store.get('practice_state',{});
+  ps.results=ps.results||{};
+  ps.results[p.key]=(full&&!manualWrong)?'right':'wrong';
+  store.set('practice_state',ps);
+}
 
 /* ================= 掌握度 & 错题本 ================= */
 function recordProgress(key,type,isRight,keepWrongOnRight){
@@ -661,10 +712,32 @@ function toggleWrong(key,type){
 let exam=null;
 let examTimer=null;
 
+function defaultExamCfg(){
+  return {types:{choice:true,error:true,fill:true,design:true},counts:{choice:15,error:1,fill:1,design:5},source:'bank',diff:'中'};
+}
+function getExamCfg(){
+  const s=store.get('settings',{});
+  const c=Object.assign(defaultExamCfg(),s.exam||{});
+  c.types=Object.assign({choice:true,error:true,fill:true,design:true},c.types||{});
+  c.counts=Object.assign({choice:15,error:1,fill:1,design:5},c.counts||{});
+  return c;
+}
+function saveExamCfg(c){
+  const s=store.get('settings',{});
+  s.exam=c;store.set('settings',s);settings=s;
+}
 function examConfig(){
   const saved=store.get('exam_state',null);
+  const cfg=getExamCfg();
   $('#examMinutes').value=settings.examMinutes;
-  $('#examSource').value=settings.examSource||'bank';
+  $('#examSource').value=cfg.source;
+  $('#examDifficulty').value=cfg.diff;
+  $('#tChoice').checked=!!cfg.types.choice;$('#nChoice').value=cfg.counts.choice;
+  $('#tError').checked=!!cfg.types.error;$('#nError').value=cfg.counts.error;
+  $('#tFill').checked=!!cfg.types.fill;$('#nFill').value=cfg.counts.fill;
+  $('#tDesign').checked=!!cfg.types.design;$('#nDesign').value=cfg.counts.design;
+  $('#examDifficulty').disabled=cfg.source==='wrong';
+  $('#examDiffHint').textContent=cfg.source==='wrong'?'（错题本来源不按难度筛选）':'';
   updateExamHint();
   const hint=$('#examResumeHint');
   if(saved&&!saved.submitted){
@@ -675,11 +748,14 @@ function examConfig(){
   }else{hint.innerHTML='';}
 }
 function updateExamHint(){
-  const wrong=store.get('wrong',{});
-  const n=Object.keys(wrong).length;
-  $('#examHint').innerHTML=($('#examSource').value==='wrong')
-    ? `从错题本按普通考试结构组卷（当前共 <b>${n}</b> 道错题）：单选 15×2分 → 改错 1×10分 → 填空 1×10分 → 设计 5×10分；某类错题不足时取全部该类错题，做对的题不会自动移出错题本，可在交卷后手动移出。`
-    : '固定 <b>22 题 / 100 分</b>：单选 15×2分 → 程序改错 1×10分 → 程序填空 1×10分 → 程序设计 5×10分；已做过的题目不参与组卷（错题除外），各题型内随机抽取。';
+  const cfg=getExamCfg();
+  const srcName={bank:'全部题库',undone:'未做过',wrong:'错题本'};
+  const nm={choice:'单选',error:'改错',fill:'填空',design:'设计'};
+  const parts=[];
+  ['choice','error','fill','design'].forEach(t=>{if(cfg.types[t])parts.push(`${nm[t]} ${cfg.counts[t]} 题`);});
+  const total=['choice','error','fill','design'].reduce((s,t)=>cfg.types[t]?s+(cfg.counts[t]||0):s,0);
+  let extra=cfg.source==='wrong'?'；做对的题不会自动移出错题本，交卷后可手动移出':(cfg.source==='undone'?'；只从未做过的题中抽取':'');
+  $('#examHint').innerHTML=`来源：<b>${srcName[cfg.source]}</b>，共 ${total} 题 · ${parts.length?parts.join(' + '):'未选择题型'}${extra}。`;
 }
 function renderExamEntry(){
   if(exam&&!exam.submitted){renderExamStage();return;}
@@ -687,7 +763,18 @@ function renderExamEntry(){
 }
 
 $('#startExamBtn').addEventListener('click',startExam);
-$('#examSource').onchange=()=>{settings.examSource=$('#examSource').value;store.set('settings',settings);const w=$('#examSource').value==='wrong';$('#examDifficulty').disabled=w;$('#examDiffHint').textContent=w?'（错题本组卷不按难度筛选）':'';updateExamHint();};
+const _cfgField=(k,v)=>{const c=getExamCfg();c[k]=v;saveExamCfg(c);updateExamHint();};
+$('#examSource').onchange=()=>{
+  _cfgField('source',$('#examSource').value);
+  const w=$('#examSource').value==='wrong';
+  $('#examDifficulty').disabled=w;
+  $('#examDiffHint').textContent=w?'（错题本来源不按难度筛选）':'';
+};
+$('#examDifficulty').onchange=()=>_cfgField('diff',$('#examDifficulty').value);
+const _typeBind={tChoice:'choice',tError:'error',tFill:'fill',tDesign:'design'};
+Object.keys(_typeBind).forEach(id=>{$('#'+id).onchange=()=>{const c=getExamCfg();c.types[_typeBind[id]]=$('#'+id).checked;saveExamCfg(c);updateExamHint();};});
+const _countBind={nChoice:'choice',nError:'error',nFill:'fill',nDesign:'design'};
+Object.keys(_countBind).forEach(id=>{$('#'+id).onchange=()=>{const c=getExamCfg();c.counts[_countBind[id]]=Math.max(0,parseInt($('#'+id).value)||0);saveExamCfg(c);updateExamHint();};});
 
 function paperPool(pool,type){
   const progress=store.get('progress',{});
@@ -724,52 +811,62 @@ function pickOneByDifficulty(pool,pref){
   }
   return pool.length?shuffle(pool)[0]:null;
 }
-function buildPaper(source, useAll){
-  if(source==='wrong'){
-    const wrong=store.get('wrong',{});
-    const wrongQs=Object.keys(wrong).map(k=>{
-      const q=findQ(k);if(!q)return null;
-      const [t]=k.split(/:(.+)/);
-      return {type:t,key:k,q,points:typePoints[t]};
-    }).filter(Boolean);
-    if(!wrongQs.length){toast('错题本为空，无法组卷');return [];}
-    // 与普通模拟考试同结构：单选 15 + 改错 1 + 填空 1 + 设计 5；某类错题不足则取全部该类错题
-    const byType=t=>shuffle(wrongQs.filter(x=>x.type===t));
-    const take=(arr,n)=>arr.slice(0,Math.min(n,arr.length));
-    const qs=[];
-    take(byType('choice'),15).forEach(x=>qs.push(x));
-    take(byType('error'),1).forEach(x=>qs.push(x));
-    take(byType('fill'),1).forEach(x=>qs.push(x));
-    take(byType('design'),5).forEach(x=>qs.push(x));
-    return shuffle(qs);
-  }
-  const mode=$('#examDifficulty').value||'中';
-  const ratio=difficultyRatio(mode);
-  const pref=(mode==='易')?['易','中','难']:(mode==='难')?['难','中','易']:['中','易','难'];
-  const pool=(arr,type)=>useAll?arr:paperPool(arr,type);
-  const ch=pickByDifficulty(pool(bank.choice,'choice'),15,ratio);
-  const er=pickOneByDifficulty(pool(bank.error,'error'),pref);
-  const fl=pickOneByDifficulty(pool(bank.fill,'fill'),pref);
-  const de=pickByDifficulty(pool(bank.design,'design'),5,ratio);
+function buildCustomPaper(cfg, fillFromBank){
+  const order=['choice','error','fill','design'];
+  const ratio=difficultyRatio(cfg.diff||'中');
   const qs=[];
-  ch.forEach(q=>qs.push({type:'choice',key:qkey('choice',q.id),q,points:typePoints.choice}));
-  if(er)qs.push({type:'error',key:qkey('error',er.id),q:er,points:typePoints.error});
-  if(fl)qs.push({type:'fill',key:qkey('fill',fl.id),q:fl,points:typePoints.fill});
-  de.forEach(q=>qs.push({type:'design',key:qkey('design',q.id),q,points:typePoints.design}));
-  return qs;
+  const shortage={choice:0,error:0,fill:0,design:0};
+  // 顺序保持：单选 → 改错 → 填空 → 设计
+  order.forEach(t=>{
+    if(!cfg.types[t])return;
+    const need=cfg.counts[t]||0;
+    if(need<=0)return;
+    let avail=[];
+    if(cfg.source==='wrong' && !fillFromBank){
+      const wrong=store.get('wrong',{});
+      avail=shuffle(Object.keys(wrong).map(k=>{
+        const q=findQ(k);if(!q)return null;
+        const [tt]=k.split(/:(.+)/);
+        if(tt!==t)return null;
+        return {type:t,key:k,q,points:typePoints[t]};
+      }).filter(Boolean));
+    }else{
+      let arr=bank[t];
+      if(cfg.source==='undone' && !fillFromBank)arr=paperPool(arr,t);
+      const total=Math.min(need,arr.length);
+      const picked=pickByDifficulty(arr,total,ratio);
+      avail=picked.map(q=>({type:t,key:qkey(t,q.id),q,points:typePoints[t]}));
+    }
+    const takeN=Math.min(need,avail.length);
+    qs.push(...avail.slice(0,takeN));
+    shortage[t]=need-takeN;
+  });
+  return {qs,shortage};
+}
+function fillShortageFromBank(cfg,qs,shortage){
+  const order=['choice','error','fill','design'];
+  const full=[];
+  order.forEach(t=>{
+    const have=qs.filter(x=>x.type===t);
+    full.push(...have);
+    const miss=shortage[t]||0;
+    if(miss>0){
+      const used=new Set(qs.map(x=>x.key));
+      const add=shuffle(bank[t]).filter(q=>!used.has(qkey(t,q.id))).slice(0,miss)
+        .map(q=>({type:t,key:qkey(t,q.id),q,points:typePoints[t]}));
+      full.push(...add);
+    }
+  });
+  return full;
 }
 function startExam(){
   settings.examMinutes=parseInt($('#examMinutes').value)||120;store.set('settings',settings);
-  const source=$('#examSource').value;
-  if(source==='wrong'){
-    const qs=buildPaper('wrong');
-    if(qs.length<1){toast('错题本为空，无法组卷');return;}
-    beginExam(qs,'wrong');
-    return;
-  }
-  const qs=buildPaper('bank', false);
-  if(qs.length<22){promptInsufficient();return;}
-  beginExam(qs,'bank');
+  const cfg=getExamCfg();
+  const {qs,shortage}=buildCustomPaper(cfg);
+  if(qs.length<1){toast('没有可抽的题目，无法组卷（请检查题型选择与题目来源）');return;}
+  const missing=Object.keys(shortage).filter(t=>shortage[t]>0);
+  if(missing.length){promptShortage(cfg,qs,shortage,missing);return;}
+  beginExam(qs,cfg.source);
 }
 function beginExam(qs, source){
   exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null,source:source||'bank'};
@@ -779,27 +876,28 @@ function beginExam(qs, source){
   startTimer();
   toast('试卷已生成，考试开始');
 }
-function promptInsufficient(){
+function promptShortage(cfg,qs,shortage,missing){
+  const name={choice:'单项选择',error:'程序改错',fill:'程序填空',design:'程序设计'};
+  const srcName={bank:'全部题库',undone:'未做过',wrong:'错题本'};
+  const have={choice:0,error:0,fill:0,design:0};
+  qs.forEach(x=>have[x.type]++);
+  const lines=missing.map(t=>`${name[t]}：${srcName[cfg.source]}中仅 ${have[t]} 道，还需 ${shortage[t]} 道（你设了 ${cfg.counts[t]} 道）`).join('<br>');
+  const fillBtn=cfg.source==='bank'?'':'<button class="btn" id="shortFillAll">全部题库补足</button>';
   openModal(`
-    <h2>剩余题目不足</h2>
-    <p>按「已做过的题不组卷」规则，当前剩余题目不足以组满一套完整试卷（单选 15 题、改错 1 题、填空 1 题、设计 5 题）。</p>
-    <p>请选择组卷方式：</p>
+    <h2>题目数量不足</h2>
+    <p>以下题型在所选来源中不足以组满，试卷顺序仍会保持「单选 → 改错 → 填空 → 设计」：</p>
+    <p class="muted" style="line-height:1.8">${lines}</p>
+    <p>请选择处理方式：</p>
     <div class="row" style="margin-top:14px">
-      <button class="btn primary" id="insWrong">错题集组题</button>
-      <button class="btn" id="insAll">正常组题（全题库）</button>
-      <button class="btn ghost" id="insCancel">取消</button>
+      <button class="btn primary" id="shortKeep">不够就不够（总分相应变化）</button>
+      ${fillBtn}
+      <button class="btn ghost" id="shortCancel">取消</button>
     </div>`);
-  $('#insWrong').onclick=()=>{
-    closeModal();
-    $('#examSource').value='wrong';
-    settings.examSource='wrong';store.set('settings',settings);
-    $('#examDifficulty').disabled=true;
-    $('#examDiffHint').textContent='（错题本组卷不按难度筛选）';
-    updateExamHint();
-    startExam();
-  };
-  $('#insAll').onclick=()=>{closeModal();beginExam(buildPaper('bank', true),'bank');};
-  $('#insCancel').onclick=()=>closeModal();
+  $('#shortKeep').onclick=()=>{closeModal();beginExam(qs,cfg.source);};
+  if(cfg.source!=='bank'){
+    $('#shortFillAll').onclick=()=>{closeModal();beginExam(fillShortageFromBank(cfg,qs,shortage),cfg.source);};
+  }
+  $('#shortCancel').onclick=()=>closeModal();
 }
 function resumeExam(saved){
   const qs=[];
@@ -967,6 +1065,39 @@ function typeScoreHtml(sum){
   const order=[['choice','单项选择'],['error','程序改错'],['fill','程序填空'],['design','程序设计']];
   return `<div class="type-score-grid">${order.map(([t,name])=>`<div class="type-score-item" data-ts="${t}"><div class="tname">${name}</div><div class="tval">${sum[t].earned}</div><div class="tfull">/ ${sum[t].points} 分</div></div>`).join('')}</div>`;
 }
+function promptEditAnswer(key,type,onSaved,onCancel){
+  const q=findQ(key);
+  if(!q){toast('题目不存在');return;}
+  let init='',hint='';
+  if(type==='design'){
+    init=q.reference||'';
+    hint='直接编辑参考答案代码';
+  }else{
+    init=JSON.stringify(q.answers||{},null,2);
+    hint='按 JSON 格式编辑各空 / 各改错点的参考答案';
+  }
+  openModal(`
+    <h2>修改参考答案</h2>
+    <p class="muted" style="line-height:1.6">${hint}。保存后全局生效：顺序刷题、错题本重做、后续组卷判分都会使用新答案。</p>
+    <textarea id="eaText" class="input" style="width:100%;min-height:200px;font-family:monospace;white-space:pre">${esc(init)}</textarea>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary" id="eaSave">保存</button>
+      <button class="btn ghost" id="eaCancel">取消</button>
+    </div>`);
+  $('#eaSave').onclick=()=>{
+    const raw=$('#eaText').value;
+    let val;
+    if(type==='design'){val=raw;}
+    else{
+      try{val=JSON.parse(raw);}catch(e){toast('JSON 格式错误，未保存');return;}
+    }
+    if(updateAnswer(key, type==='design'?'reference':'answers', val)){
+      if(onSaved)onSaved();
+      else{closeModal();toast('参考答案已更新（全局生效）');}
+    }else{toast('保存失败');}
+  };
+  $('#eaCancel').onclick=()=>{if(onCancel)onCancel();else closeModal();};
+}
 function showResult(result,title,onScoreChange){
   const fullMark=result.fullMark||100;
   const allCorrect=result.per.every(p=>p.earned>=p.points-0.001);
@@ -996,7 +1127,7 @@ function showResult(result,title,onScoreChange){
   // 人工兜底：允许修改代码题得分（回车或失焦提交，实时更新总分）
   const commitOverride=(inp)=>{
     const i=+inp.dataset.idx;const p=result.per[i];
-    if(!p||p.type==='choice')return;
+    if(!p)return;
     let v=parseFloat(inp.value);
     if(isNaN(v)){inp.value=p.earned;return;}
     v=round1(Math.max(0,Math.min(p.points,v)));
@@ -1051,13 +1182,34 @@ function showResult(result,title,onScoreChange){
     });
     inp.addEventListener('blur',()=>commitOverride(inp));
   });
+  const syncQ=(key)=>{
+    const item=result.per.find(x=>x.key===key);
+    if(item){const nq=findQ(key);if(nq)item.q=nq;}
+  };
+  const regradeAndReopen=(key)=>{
+    const p=result.per.find(x=>x.key===key);
+    if(p){syncQ(key);rejudgeItem(p);}
+    result.total=round1(result.per.reduce((s,x)=>s+x.earned,0));
+    showResult(result,title,onScoreChange);
+  };
+  $$('#resultList select[data-answer]').forEach(sel=>sel.onchange=()=>{
+    const k=sel.dataset.answer,v=sel.value;
+    if(updateAnswer(k,'answer',v)){
+      toast('正确答案已改为 '+v+'，并已按新答案重新判分');
+      regradeAndReopen(k);
+    }
+  });
+  $$('#resultList [data-editanswer]').forEach(b=>b.onclick=()=>{
+    const key=b.dataset.editanswer,type=b.dataset.type;
+    promptEditAnswer(key,type,()=>regradeAndReopen(key),()=>showResult(result,title,onScoreChange));
+  });
 }
 function renderResultItem(p,i){
   const full=p.earned>=p.points-0.001;
   const partial=!full&&p.earned>0;
   const statusTxt=full?'✔ 正确':(partial?'◐ 部分得分':'✘ 错误');
   const statusCls=full?'correct-line':'wrong-line';
-  let stdText='',userText='';
+  let stdText='',userText='',editAns='';
   let stemText='';
   if(p.type==='choice'){
     stemText=`<div class="ansbox" style="background:#f8fafc">${esc(p.q.stem).replace(/\n/g,'<br>')}</div>`
@@ -1068,19 +1220,23 @@ function renderResultItem(p,i){
     stemText=renderCodeQuestion(p.q);
   }
   if(p.type==='choice'){
-    stdText='正确答案：'+p.q.answer;
+    const sel=`<select class="input" style="width:auto;margin-left:8px" data-answer="${escAttr(p.key)}" data-idx="${i}">${p.q.options.map((o,oi)=>`<option value="${String.fromCharCode(65+oi)}"${String.fromCharCode(65+oi)===p.q.answer?' selected':''}>${String.fromCharCode(65+oi)}</option>`).join('')}</select>`;
+    stdText='正确答案：<b data-anslabel="'+i+'">'+p.q.answer+'</b>'+sel;
     userText='你的答案：'+(p.ans||'未作答');
   }else if(p.type==='fill'){
     stdText=Object.keys(p.q.answers).map(k=>'第 '+k+' 空：'+p.q.answers[k]).join('<br>');
     userText='你的答案：'+Object.keys(p.q.answers).map(k=>'第 '+k+' 空：'+(p.ans&&p.ans[k]||'（空）')).join('　');
+    editAns=`<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-editanswer="${escAttr(p.key)}" data-type="${p.type}">修改参考答案</button></div>`;
   }else if(p.type==='error'){
     stdText='参考答案：<pre>'+esc(Object.keys(p.q.answers).map(k=>'位置 '+k+'：'+p.q.answers[k]).join('\n'))+'</pre>';
     userText='你的代码：'+(p.ans?'<pre>'+esc(p.ans)+'</pre>':'未作答');
+    editAns=`<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-editanswer="${escAttr(p.key)}" data-type="${p.type}">修改参考答案</button></div>`;
   }else if(p.type==='design'){
     stdText='参考答案：<pre>'+esc(p.q.reference)+'</pre>';
     userText='你的代码：'+(p.ans?'<pre>'+esc(p.ans)+'</pre>':'未作答');
+    editAns=`<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-editanswer="${escAttr(p.key)}" data-type="${p.type}">修改参考答案</button></div>`;
   }
-  const override=p.type!=='choice'?`<div class="row" style="margin-top:8px"><span class="muted">人工修正得分</span><input type="number" class="input" style="width:80px" data-idx="${i}" min="0" max="${p.points}" step="0.1" value="${p.earned}"></div>`:'';
+  const override=`<div class="row" style="margin-top:8px"><span class="muted">人工修正得分</span><input type="number" class="input" style="width:80px" data-idx="${i}" min="0" max="${p.points}" step="0.1" value="${p.earned}"></div>`;
   return `<div class="qresult">
     <div class="head">
       <div><span class="pill">${i+1}</span> <span class="tag ${typeTag[p.type]}">${typeName[p.type]}</span> ${p.type==='choice'?chapterPill(p.q):''} <span class="status-line ${statusCls}">${statusTxt}</span></div>
@@ -1093,6 +1249,7 @@ function renderResultItem(p,i){
     <div class="ansbox">${stdText}</div>
     ${userText?`<div class="ansbox">${userText}</div>`:''}
     ${p.notes&&p.notes.length?`<div class="deduct">扣分点：${p.notes.map(esc).join('；')}</div>`:''}
+    ${editAns}
     ${override}
   </div>`;
 }
@@ -1139,6 +1296,46 @@ $('#pDiff').onchange=e=>{practice.diff=e.target.value;practice.index=0;renderPra
 $('#pWrong').onchange=e=>{practice.wrongOnly=e.target.checked;practice.index=0;renderPracticeEntry();};
 $('#pShowAns').onchange=e=>{practice.showAns=e.target.checked;renderPracticeBody();};
 
+function practiceQnClass(i){
+  const it=practice.list[i];
+  if(!it)return 'qn';
+  const key=it.key;
+  const r=practice.results[key];
+  const inWrong=isWrongKey(key);
+  const inRight=!inWrong&&(r==='right'||isMasteredKey(key));
+  if(inWrong)return 'qn wrong';
+  if(inRight)return 'qn right';
+  return i===practice.index?'qn current':'qn';
+}
+function promptPracticeEditAnswer(item){
+  const key=item.key,type=item.type,q=item.q;
+  const refresh=()=>{const nq=findQ(key);if(nq)item.q=nq;renderPracticeBody();};
+  if(type==='choice'){
+    openModal(`
+      <h2>修改正确答案</h2>
+      <p class="muted">点击选择新的正确答案，保存后全局生效（顺序刷题、错题本、后续组卷判分都用新答案）。</p>
+      <div class="opt-group" style="margin-top:10px">
+        ${q.options.map((o,oi)=>{
+          const letter=String.fromCharCode(65+oi);
+          return `<label class="opt"><input type="radio" name="eaChoice" value="${letter}" ${letter===q.answer?'checked':''}><span class="k">${letter}.</span><span>${esc(o)}</span></label>`;
+        }).join('')}
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="eaChoiceSave">保存</button>
+        <button class="btn ghost" id="eaChoiceCancel">取消</button>
+      </div>`);
+    $('#eaChoiceSave').onclick=()=>{
+      const v=document.querySelector('#modalBody input[name="eaChoice"]:checked');
+      if(!v){toast('请选择一个答案');return;}
+      if(updateAnswer(key,'answer',v.value)){
+        closeModal();refresh();toast('正确答案已改为 '+v.value+'，全局生效');
+      }
+    };
+    $('#eaChoiceCancel').onclick=()=>closeModal();
+  }else{
+    promptEditAnswer(key,type,()=>{closeModal();refresh();toast('参考答案已更新（全局生效）');},()=>closeModal());
+  }
+}
 function renderPractice(){
   const nav=$('#practiceNav');
   if(!practice.list.length){
@@ -1148,7 +1345,7 @@ function renderPractice(){
   }
   nav.style.display='flex';
   const n=practice.list.length;
-  const qnBtn=(i)=>{const it=practice.list[i];const r=practice.results[it.key];const cls=r==='right'?'qn right':(r==='wrong'?'qn wrong':(i===practice.index?'qn current':'qn'));return `<button class="${cls}" data-i="${i}">${i+1}</button>`;};
+  const qnBtn=(i)=>`<button class="${practiceQnClass(i)}" data-i="${i}">${i+1}</button>`;
   let windowHTML='';
   if(n<=80){
     windowHTML=practice.list.map((p,i)=>qnBtn(i)).join('');
@@ -1200,6 +1397,7 @@ function renderPracticeBody(){
           <button class="btn ghost sm" id="pNext2">下一题</button>
           <button class="btn primary sm" id="pSubmit">提交批改</button>
           <button class="btn ghost sm" id="pAddWrong">${isWrongKey(key)?'已在错题本':'加入错题本'}</button>
+          <button class="btn ghost sm" id="pEditAns">改答案</button>
         </div>
       </div>
       ${item.type==='choice'?'<div class="card" style="background:#f8fafc;box-shadow:none;margin-bottom:8px"><b>'+esc(q.stem).replace(/\n/g,'<br>')+'</b></div>':''}
@@ -1210,7 +1408,8 @@ function renderPracticeBody(){
   $('#pcopy')&&($('#pcopy').onclick=()=>copyText(q.body));
   $('#pPrev2').onclick=()=>{if(practice.index>0){practice.index--;renderPractice();}};
   $('#pNext2').onclick=()=>{if(practice.index<practice.list.length-1){practice.index++;renderPractice();}};
-  $('#pAddWrong').onclick=()=>{toggleWrong(key,item.type);$('#pAddWrong').textContent=isWrongKey(key)?'已在错题本':'加入错题本';};
+  $('#pAddWrong').onclick=()=>{toggleWrong(key,item.type);$('#pAddWrong').textContent=isWrongKey(key)?'已在错题本':'加入错题本';const b=$('#practiceNav .qn[data-i="'+practice.index+'"]');if(b)b.className=practiceQnClass(practice.index);};
+  $('#pEditAns').onclick=()=>promptPracticeEditAnswer(item);
   $$('#practiceStage .opt input').forEach(r=>r.onchange=()=>{$$('#practiceStage .opt').forEach(o=>o.classList.remove('sel'));r.checked&&r.closest('.opt').classList.add('sel');});
   if(practice.showAns)showStdAnswer(item);
   restorePracticeAnswer(item,key);
@@ -1255,6 +1454,8 @@ function submitPractice(item,key){
     </div>
     ${stdAnswerHtml(item)}`;
   if(isRight)toast('回答正确 ✓');else toast('已记入错题本');
+  const curBtn=$('#practiceNav .qn[data-i="'+practice.index+'"]');
+  if(curBtn)curBtn.className=practiceQnClass(practice.index);
 }
 
 function stdAnswerHtml(item){
