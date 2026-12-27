@@ -1413,7 +1413,6 @@ function renderPracticeBody(){
   $$('#practiceStage .opt input').forEach(r=>r.onchange=()=>{$$('#practiceStage .opt').forEach(o=>o.classList.remove('sel'));r.checked&&r.closest('.opt').classList.add('sel');});
   if(practice.showAns)showStdAnswer(item);
   restorePracticeAnswer(item,key);
-  if(practice.results[key])showHistoricalResult(item,key);
 }
 
 function currentPracticeAns(item){
