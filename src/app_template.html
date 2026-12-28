@@ -197,7 +197,7 @@ tr:hover td{background:#fafbfe}
       <div class="mode-card" id="goExam">
         <div class="ic">📝</div>
         <h3>随机模拟考试</h3>
-        <p>自选题型与数量：单选 / 改错 / 填空 / 设计任选，每种题型数量自定义；题目来源可选全部题库、未做过或错题本，支持难度、计时、自动交卷与步骤打分。</p>
+        <p>自选题型与数量：单选 / 改错 / 填空 / 设计任选，每种题型数量自定义；题目来源可多选（全部题库 / 未做过 / 错题本），支持难度、计时、自动交卷与步骤打分。</p>
       </div>
       <div class="mode-card" id="goPractice">
         <div class="ic">🎯</div>
@@ -220,13 +220,11 @@ tr:hover td{background:#fafbfe}
           <label class="row" style="margin:0"><input type="checkbox" id="tFill" style="accent-color:var(--primary)"> 程序填空 <input type="number" id="nFill" class="input" min="0" max="200" value="1" style="width:72px;margin-left:8px"> 题</label>
           <label class="row" style="margin:0"><input type="checkbox" id="tDesign" style="accent-color:var(--primary)"> 程序设计 <input type="number" id="nDesign" class="input" min="0" max="200" value="5" style="width:72px;margin-left:8px"> 题</label>
         </div>
-        <div class="row" style="margin-top:14px">
+        <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:6px 16px">
           <label class="f" style="margin:0">题目来源</label>
-          <select id="examSource" class="input" style="width:auto">
-            <option value="bank">全部题库</option>
-            <option value="undone">未做过</option>
-            <option value="wrong">错题本</option>
-          </select>
+          <label class="row" style="margin:0"><input type="checkbox" id="srcBank" style="accent-color:var(--primary)"> 全部题库</label>
+          <label class="row" style="margin:0"><input type="checkbox" id="srcUndone" style="accent-color:var(--primary)"> 未做过</label>
+          <label class="row" style="margin:0"><input type="checkbox" id="srcWrong" style="accent-color:var(--primary)"> 错题本</label>
         </div>
         <div class="row" style="margin-top:8px">
           <label class="f" style="margin:0">试卷难度</label>
@@ -713,13 +711,20 @@ let exam=null;
 let examTimer=null;
 
 function defaultExamCfg(){
-  return {types:{choice:true,error:true,fill:true,design:true},counts:{choice:15,error:1,fill:1,design:5},source:'bank',diff:'中'};
+  return {types:{choice:true,error:true,fill:true,design:true},counts:{choice:15,error:1,fill:1,design:5},sources:['bank'],diff:'中'};
 }
 function getExamCfg(){
   const s=store.get('settings',{});
-  const c=Object.assign(defaultExamCfg(),s.exam||{});
+  const raw=s.exam||{};
+  const c=Object.assign(defaultExamCfg(),raw);
   c.types=Object.assign({choice:true,error:true,fill:true,design:true},c.types||{});
   c.counts=Object.assign({choice:15,error:1,fill:1,design:5},c.counts||{});
+  // 旧数据迁移：老版本用 source 单值，新版本用 sources 数组
+  if(!Array.isArray(raw.sources)){
+    c.sources=(raw.source==='undone')?['undone']:(raw.source==='wrong')?['wrong']:['bank'];
+  }else if(!c.sources.length){
+    c.sources=['bank'];
+  }
   return c;
 }
 function saveExamCfg(c){
@@ -730,14 +735,18 @@ function examConfig(){
   const saved=store.get('exam_state',null);
   const cfg=getExamCfg();
   $('#examMinutes').value=settings.examMinutes;
-  $('#examSource').value=cfg.source;
+  const srcs=new Set(cfg.sources);
+  $('#srcBank').checked=srcs.has('bank');
+  $('#srcUndone').checked=srcs.has('undone');
+  $('#srcWrong').checked=srcs.has('wrong');
   $('#examDifficulty').value=cfg.diff;
   $('#tChoice').checked=!!cfg.types.choice;$('#nChoice').value=cfg.counts.choice;
   $('#tError').checked=!!cfg.types.error;$('#nError').value=cfg.counts.error;
   $('#tFill').checked=!!cfg.types.fill;$('#nFill').value=cfg.counts.fill;
   $('#tDesign').checked=!!cfg.types.design;$('#nDesign').value=cfg.counts.design;
-  $('#examDifficulty').disabled=cfg.source==='wrong';
-  $('#examDiffHint').textContent=cfg.source==='wrong'?'（错题本来源不按难度筛选）':'';
+  const onlyWrong=cfg.sources.length===1&&cfg.sources[0]==='wrong';
+  $('#examDifficulty').disabled=onlyWrong;
+  $('#examDiffHint').textContent=onlyWrong?'（仅错题本来源不按难度筛选）':'';
   updateExamHint();
   const hint=$('#examResumeHint');
   if(saved&&!saved.submitted){
@@ -754,8 +763,9 @@ function updateExamHint(){
   const parts=[];
   ['choice','error','fill','design'].forEach(t=>{if(cfg.types[t])parts.push(`${nm[t]} ${cfg.counts[t]} 题`);});
   const total=['choice','error','fill','design'].reduce((s,t)=>cfg.types[t]?s+(cfg.counts[t]||0):s,0);
-  let extra=cfg.source==='wrong'?'；做对的题不会自动移出错题本，交卷后可手动移出':(cfg.source==='undone'?'；只从未做过的题中抽取':'');
-  $('#examHint').innerHTML=`来源：<b>${srcName[cfg.source]}</b>，共 ${total} 题 · ${parts.length?parts.join(' + '):'未选择题型'}${extra}。`;
+  const srcLabel=cfg.sources.map(s=>srcName[s]).join(' + ');
+  let extra=cfg.sources.includes('wrong')?'；做对的题不会自动移出错题本，交卷后可手动移出':'';
+  $('#examHint').innerHTML=`来源：<b>${srcLabel}</b>，共 ${total} 题 · ${parts.length?parts.join(' + '):'未选择题型'}${extra}。`;
 }
 function renderExamEntry(){
   if(exam&&!exam.submitted){renderExamStage();return;}
@@ -764,12 +774,21 @@ function renderExamEntry(){
 
 $('#startExamBtn').addEventListener('click',startExam);
 const _cfgField=(k,v)=>{const c=getExamCfg();c[k]=v;saveExamCfg(c);updateExamHint();};
-$('#examSource').onchange=()=>{
-  _cfgField('source',$('#examSource').value);
-  const w=$('#examSource').value==='wrong';
-  $('#examDifficulty').disabled=w;
-  $('#examDiffHint').textContent=w?'（错题本来源不按难度筛选）':'';
-};
+function readSources(){
+  const srcs=[];
+  if($('#srcBank').checked)srcs.push('bank');
+  if($('#srcUndone').checked)srcs.push('undone');
+  if($('#srcWrong').checked)srcs.push('wrong');
+  if(!srcs.length){srcs.push('bank');$('#srcBank').checked=true;}
+  return srcs;
+}
+function syncSrcUI(){
+  const c=getExamCfg();
+  const onlyWrong=c.sources.length===1&&c.sources[0]==='wrong';
+  $('#examDifficulty').disabled=onlyWrong;
+  $('#examDiffHint').textContent=onlyWrong?'（仅错题本来源不按难度筛选）':'';
+}
+['srcBank','srcUndone','srcWrong'].forEach(id=>{$('#'+id).onchange=()=>{_cfgField('sources',readSources());syncSrcUI();};});
 $('#examDifficulty').onchange=()=>_cfgField('diff',$('#examDifficulty').value);
 const _typeBind={tChoice:'choice',tError:'error',tFill:'fill',tDesign:'design'};
 Object.keys(_typeBind).forEach(id=>{$('#'+id).onchange=()=>{const c=getExamCfg();c.types[_typeBind[id]]=$('#'+id).checked;saveExamCfg(c);updateExamHint();};});
@@ -811,9 +830,28 @@ function pickOneByDifficulty(pool,pref){
   }
   return pool.length?shuffle(pool)[0]:null;
 }
-function buildCustomPaper(cfg, fillFromBank){
+function sourcePool(t,cfg){
+  const srcs=cfg.sources||['bank'];
+  if(srcs.includes('bank'))return bank[t];
+  const map=new Map();
+  if(srcs.includes('undone')){
+    paperPool(bank[t],t).forEach(q=>map.set(qkey(t,q.id),q));
+  }
+  if(srcs.includes('wrong')){
+    const wrong=store.get('wrong',{});
+    Object.keys(wrong).forEach(k=>{
+      const [tt]=k.split(/:(.+)/);
+      if(tt!==t)return;
+      const q=findQ(k);
+      if(q)map.set(k,q);
+    });
+  }
+  return [...map.values()];
+}
+function buildCustomPaper(cfg){
   const order=['choice','error','fill','design'];
   const ratio=difficultyRatio(cfg.diff||'中');
+  const onlyWrong=(cfg.sources.length===1&&cfg.sources[0]==='wrong');
   const qs=[];
   const shortage={choice:0,error:0,fill:0,design:0};
   // 顺序保持：单选 → 改错 → 填空 → 设计
@@ -821,20 +859,13 @@ function buildCustomPaper(cfg, fillFromBank){
     if(!cfg.types[t])return;
     const need=cfg.counts[t]||0;
     if(need<=0)return;
+    const pool=sourcePool(t,cfg);
     let avail=[];
-    if(cfg.source==='wrong' && !fillFromBank){
-      const wrong=store.get('wrong',{});
-      avail=shuffle(Object.keys(wrong).map(k=>{
-        const q=findQ(k);if(!q)return null;
-        const [tt]=k.split(/:(.+)/);
-        if(tt!==t)return null;
-        return {type:t,key:k,q,points:typePoints[t]};
-      }).filter(Boolean));
+    if(onlyWrong){
+      avail=shuffle(pool).map(q=>({type:t,key:qkey(t,q.id),q,points:typePoints[t]}));
     }else{
-      let arr=bank[t];
-      if(cfg.source==='undone' && !fillFromBank)arr=paperPool(arr,t);
-      const total=Math.min(need,arr.length);
-      const picked=pickByDifficulty(arr,total,ratio);
+      const total=Math.min(need,pool.length);
+      const picked=pickByDifficulty(pool,total,ratio);
       avail=picked.map(q=>({type:t,key:qkey(t,q.id),q,points:typePoints[t]}));
     }
     const takeN=Math.min(need,avail.length);
@@ -866,10 +897,10 @@ function startExam(){
   if(qs.length<1){toast('没有可抽的题目，无法组卷（请检查题型选择与题目来源）');return;}
   const missing=Object.keys(shortage).filter(t=>shortage[t]>0);
   if(missing.length){promptShortage(cfg,qs,shortage,missing);return;}
-  beginExam(qs,cfg.source);
+  beginExam(qs,cfg.sources);
 }
-function beginExam(qs, source){
-  exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null,source:source||'bank'};
+function beginExam(qs, sources){
+  exam={durationMin:settings.examMinutes,startAt:Date.now(),questions:qs,answers:{},submitted:false,result:null,sources:(sources&&sources.length)?sources:['bank']};
   store.del('exam_state');
   renderExamStage();
   saveExamState();
@@ -881,8 +912,8 @@ function promptShortage(cfg,qs,shortage,missing){
   const srcName={bank:'全部题库',undone:'未做过',wrong:'错题本'};
   const have={choice:0,error:0,fill:0,design:0};
   qs.forEach(x=>have[x.type]++);
-  const lines=missing.map(t=>`${name[t]}：${srcName[cfg.source]}中仅 ${have[t]} 道，还需 ${shortage[t]} 道（你设了 ${cfg.counts[t]} 道）`).join('<br>');
-  const fillBtn=cfg.source==='bank'?'':'<button class="btn" id="shortFillAll">全部题库补足</button>';
+  const lines=missing.map(t=>`${name[t]}：${cfg.sources.map(s=>srcName[s]).join(' + ')}中仅 ${have[t]} 道，还需 ${shortage[t]} 道（你设了 ${cfg.counts[t]} 道）`).join('<br>');
+  const fillBtn=cfg.sources.includes('bank')?'':'<button class="btn" id="shortFillAll">全部题库补足</button>';
   openModal(`
     <h2>题目数量不足</h2>
     <p>以下题型在所选来源中不足以组满，试卷顺序仍会保持「单选 → 改错 → 填空 → 设计」：</p>
@@ -893,9 +924,9 @@ function promptShortage(cfg,qs,shortage,missing){
       ${fillBtn}
       <button class="btn ghost" id="shortCancel">取消</button>
     </div>`);
-  $('#shortKeep').onclick=()=>{closeModal();beginExam(qs,cfg.source);};
-  if(cfg.source!=='bank'){
-    $('#shortFillAll').onclick=()=>{closeModal();beginExam(fillShortageFromBank(cfg,qs,shortage),cfg.source);};
+  $('#shortKeep').onclick=()=>{closeModal();beginExam(qs,cfg.sources);};
+  if(!cfg.sources.includes('bank')){
+    $('#shortFillAll').onclick=()=>{closeModal();beginExam(fillShortageFromBank(cfg,qs,shortage),cfg.sources);};
   }
   $('#shortCancel').onclick=()=>closeModal();
 }
@@ -903,12 +934,12 @@ function resumeExam(saved){
   const qs=[];
   (saved.qkeys||[]).forEach(k=>{const q=findQ(k);if(q){const [t]=k.split(/:(.+)/);qs.push({type:t,key:k,q,points:typePoints[t]});}});
   if(qs.length!==(saved.qkeys||[]).length){toast('题库已变动，无法恢复原试卷，请重新开始');return;}
-  exam={durationMin:saved.durationMin,startAt:saved.startAt,questions:qs,answers:saved.answers||{},submitted:false,result:null,source:saved.source||'bank'};
+  exam={durationMin:saved.durationMin,startAt:saved.startAt,questions:qs,answers:saved.answers||{},submitted:false,result:null,sources:(saved.sources&&saved.sources.length)?saved.sources:((saved.source==='undone')?['undone']:(saved.source==='wrong')?['wrong']:['bank'])};
   renderExamStage();startTimer();toast('已恢复上次考试');
 }
 function saveExamState(){
   if(!exam)return;
-  store.set('exam_state',{durationMin:exam.durationMin,startAt:exam.startAt,answers:exam.answers,qkeys:exam.questions.map(q=>q.key),submitted:exam.submitted,source:exam.source});
+  store.set('exam_state',{durationMin:exam.durationMin,startAt:exam.startAt,answers:exam.answers,qkeys:exam.questions.map(q=>q.key),submitted:exam.submitted,sources:exam.sources});
 }
 function startTimer(){
   clearInterval(examTimer);
@@ -1041,7 +1072,7 @@ function gradePaper(){
   const per=[];let total=0,fullMark=0;
   const ps=store.get('practice_state',{});
   ps.results=ps.results||{};
-  const keepWrongOnRight=exam&&exam.source==='wrong';
+  const keepWrongOnRight=exam&&exam.sources&&exam.sources.includes('wrong');
   exam.questions.forEach(item=>{
     fullMark+=item.points;
     const g=gradeQuestion(item.type,item.q,exam.answers[item.key]);
@@ -1642,8 +1673,10 @@ function renderStats(){
   }).join('');
   const examRows=hist.exam.slice(-30).reverse().map((e,i)=>{
     const s=typeSummary((e.detail||{}).per);
-    const pass=e.score>=60;
-    return `<tr><td>${new Date(e.date).toLocaleString()}</td><td><b>${e.score}</b> 分<br><span class="${pass?'correct-line':'wrong-line'}" style="font-size:12px">${pass?'及格':'不及格'}</span></td><td>${s.choice.earned}</td><td>${s.error.earned}</td><td>${s.fill.earned}</td><td>${s.design.earned}</td><td><button class="btn ghost sm" data-exam="${i}">明细</button> <button class="btn danger sm" data-delexam="${i}">删除</button></td></tr>`;
+    const fullMark=(e.detail&&e.detail.fullMark!=null)?e.detail.fullMark:((e.detail||{}).per?round1(e.detail.per.reduce((a,p)=>a+(p.points||0),0)):0);
+    const pass=fullMark>0?((e.score||0)/fullMark)>=0.6:false;
+    const cell=(x)=>x.points>0?`${x.earned} / ${x.points}`:'无';
+    return `<tr><td>${new Date(e.date).toLocaleString()}</td><td><b>${e.score} / ${fullMark}</b> 分<br><span class="${pass?'correct-line':'wrong-line'}" style="font-size:12px">${pass?'及格':'不及格'}</span></td><td>${cell(s.choice)}</td><td>${cell(s.error)}</td><td>${cell(s.fill)}</td><td>${cell(s.design)}</td><td><button class="btn ghost sm" data-exam="${i}">明细</button> <button class="btn danger sm" data-delexam="${i}">删除</button></td></tr>`;
   }).join('');
   stage.innerHTML=`
     <div class="grid g3" style="margin-bottom:16px">
@@ -1654,7 +1687,7 @@ function renderStats(){
     <div class="card"><h2>各题型掌握进度</h2><table><thead><tr><th>题型</th><th>已掌握</th><th>剩余</th><th>掌握进度</th></tr></thead><tbody>${rows||'<tr><td colspan=4 class=muted>暂无数据</td></tr>'}</tbody></table>
     <div class="hint" style="margin-top:12px">掌握标准：该题曾答对即计入「已掌握」；只答错、未作答的题计入「剩余」。</div>
     </div>
-    <div class="card"><h2>历次模拟考试</h2><table><thead><tr><th>考试时间</th><th>总分</th><th>单选/30</th><th>改错/10</th><th>填空/10</th><th>设计/50</th><th>操作</th></tr></thead><tbody>${examRows||'<tr><td colspan=7 class=muted>暂无考试记录</td></tr>'}</tbody></table></div>`;
+    <div class="card"><h2>历次模拟考试</h2><table><thead><tr><th>考试时间</th><th>总分</th><th>单选</th><th>改错</th><th>填空</th><th>设计</th><th>操作</th></tr></thead><tbody>${examRows||'<tr><td colspan=7 class=muted>暂无考试记录</td></tr>'}</tbody></table></div>`;
   $$('#statsStage [data-exam]').forEach(b=>b.onclick=()=>{
     const rev=hist.exam.slice(-30).reverse();const e=rev[+b.dataset.exam];
     showResult(e.detail,'考试明细（'+new Date(e.date).toLocaleString()+'）',(total,detail)=>{
